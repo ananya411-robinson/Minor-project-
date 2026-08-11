@@ -1,0 +1,125 @@
+import time
+import hmac
+import hashlib
+from unittest.mock import patch
+from gateway.core import auth_verifier
+
+def test_verify_message_success():
+    device_mock = {
+        "device_id": "device-a-temp",
+        "status": "trusted",
+        "shared_key": "test_secret_key",
+        "last_seq": 10,
+        "last_timestamp": int(time.time()) - 30
+    }
+    
+    ts = int(time.time())
+    seq = 11
+    data = 23.5
+    data_str = f"{data:.2f}"
+    sign_str = f"data:{data_str}|timestamp:{ts}|seq:{seq}"
+    
+    calculated_hmac = hmac.new(
+        b"test_secret_key",
+        sign_str.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    
+    payload = {
+        "data": data,
+        "timestamp": ts,
+        "seq": seq,
+        "hmac": calculated_hmac
+    }
+    
+    with patch("gateway.core.db_models.get_device", return_value=device_mock):
+        is_valid, reason = auth_verifier.verify_message("device-a-temp", payload)
+        assert is_valid is True
+        assert reason is None
+
+def test_verify_message_invalid_hmac():
+    device_mock = {
+        "device_id": "device-a-temp",
+        "status": "trusted",
+        "shared_key": "test_secret_key",
+        "last_seq": 10,
+        "last_timestamp": int(time.time()) - 30
+    }
+    
+    payload = {
+        "data": 23.5,
+        "timestamp": int(time.time()),
+        "seq": 11,
+        "hmac": "wrong_hmac_signature_here"
+    }
+    
+    with patch("gateway.core.db_models.get_device", return_value=device_mock):
+        is_valid, reason = auth_verifier.verify_message("device-a-temp", payload)
+        assert is_valid is False
+        assert reason == "INVALID_HMAC"
+
+def test_verify_message_stale_timestamp():
+    device_mock = {
+        "device_id": "device-a-temp",
+        "status": "trusted",
+        "shared_key": "test_secret_key",
+        "last_seq": 10,
+        "last_timestamp": int(time.time()) - 30
+    }
+    
+    stale_ts = int(time.time()) - 20 # 20 seconds ago (limit is 10s)
+    seq = 11
+    data = 23.5
+    data_str = f"{data:.2f}"
+    sign_str = f"data:{data_str}|timestamp:{stale_ts}|seq:{seq}"
+    
+    calculated_hmac = hmac.new(
+        b"test_secret_key",
+        sign_str.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    
+    payload = {
+        "data": data,
+        "timestamp": stale_ts,
+        "seq": seq,
+        "hmac": calculated_hmac
+    }
+    
+    with patch("gateway.core.db_models.get_device", return_value=device_mock):
+        is_valid, reason = auth_verifier.verify_message("device-a-temp", payload)
+        assert is_valid is False
+        assert reason == "STALE_TIMESTAMP"
+
+def test_verify_message_replay_sequence():
+    device_mock = {
+        "device_id": "device-a-temp",
+        "status": "trusted",
+        "shared_key": "test_secret_key",
+        "last_seq": 10,
+        "last_timestamp": int(time.time()) - 30
+    }
+    
+    ts = int(time.time())
+    seq = 10 # Equal to last_seq (replay)
+    data = 23.5
+    data_str = f"{data:.2f}"
+    sign_str = f"data:{data_str}|timestamp:{ts}|seq:{seq}"
+    
+    calculated_hmac = hmac.new(
+        b"test_secret_key",
+        sign_str.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    
+    payload = {
+        "data": data,
+        "timestamp": ts,
+        "seq": seq,
+        "hmac": calculated_hmac
+    }
+    
+    with patch("gateway.core.db_models.get_device", return_value=device_mock):
+        is_valid, reason = auth_verifier.verify_message("device-a-temp", payload)
+        assert is_valid is False
+        assert reason == "REPLAY_SEQUENCE"

@@ -1,0 +1,36 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Node modules & frontend builds
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.env
+
+# Firmware compilation artifacts
+firmware/**/build/
+firmware/**/*.o
+firmware/**/*.elf
+firmware/**/*.bin
+firmware/**/*.hex
+firmware/**/*.map
+.cmake/
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
+
+# ML models (Phase 2)
+gateway/ml/models/*.pkl
+
+# OS specific files
+.DS_Store
+Thumbs.db
