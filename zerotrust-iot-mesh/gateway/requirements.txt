@@ -1,5 +1,7 @@
-fastapi
-uvicorn
-paho-mqtt>=1.6.1,<2.0.0
-websockets
-pytest
+# Week 1 (Broker Foundation): no external Python dependencies needed.
+# sqlite3 is part of the Python standard library.
+#
+# Coming in later weeks:
+#   paho-mqtt   - MQTT client for the policy engine (Week 2)
+#   fastapi     - status/monitoring API (Week 3+)
+#   uvicorn     - ASGI server to run fastapi

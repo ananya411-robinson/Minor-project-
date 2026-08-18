@@ -94,3 +94,25 @@ Run each device simulator in a separate terminal window. They will automatically
    Or click **"Simulate Replay Attack"** on the dashboard. The gateway will detect the duplicate sequence/stale timestamp, deduct points, and quarantine the device.
 3. **Malfunctioning Device**: Press **"Trigger Misbehave Mode"** on Device C. The device will start sending out-of-range sensor values and corrupt signatures. The gateway will rapidly lower its score, trigger quarantine, block its connection, and show the quarantine status on the UI.
 4. **Restoration**: Click **"Reset Trust Score"** on the quarantined device card in the dashboard. This restores its database status, rewrites the ACL file, reloads Mosquitto, and permits the device to reconnect.
+
+
+
+## Tesing with ananya:
+Test 1 — Broker starts and listens correctly
+bash
+# Start Mosquitto with your config (foreground, verbose, so you see errors immediately)
+mosquitto -c gateway/broker/mosquitto.conf -v
+
+## TIP: YOU NEW TO INSTALL : brew install mosquitto
+if still not working , you need to run command : 
+echo 'export PATH="/opt/homebrew/sbin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+
+Test 2. 
+mosquitto_pub -h localhost -p 1883 -u esp32-a -P 620057 -t "devices/esp32-a/heartbeat" -m "test message"
+
+IN another terminal : 
+mosquitto_pub -h localhost -p 1883 -u esp32-a -P 620057 -t "devices/esp32-a/heartbeat" -m "hello world"
+
+
+
