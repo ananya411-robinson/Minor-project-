@@ -1,9 +1,0 @@
-1787045618: mosquitto version 2.1.2 starting
-1787045618: Config loaded from gateway/broker/mosquitto.conf.
-1787045618: Bridge support available.
-1787045618: Persistence support available.
-1787045618: TLS support available.
-1787045618: TLS-PSK support available.
-1787045618: Websockets support available.
-1787045618: password-file: Error: Unable to open pwfile "password_file".
-1787045618: mosquitto version 2.1.2 terminating

@@ -101,7 +101,15 @@ Run each device simulator in a separate terminal window. They will automatically
 Test 1 — Broker starts and listens correctly
 bash
 # Start Mosquitto with your config (foreground, verbose, so you see errors immediately)
-mosquitto -c gateway/broker/mosquitto.conf -v
+ mosquitto_passwd -c /Users/philia/IOT/Minor-project-/zerotrust-iot-mesh/gateway/broker/password_file esp32-a
+ ** this path worked on philia only , use your mac or windows laptop path **
+
+ then : 
+ cd /Users/philia/IOT/Minor-project-/zerotrust-iot-mesh
+ mosquitto -c gateway/broker/mosquitto.conf -v
+
+ brew services stop mosquitto ** to stop services 
+
 
 ## TIP: YOU NEW TO INSTALL : brew install mosquitto
 if still not working , you need to run command : 
@@ -116,3 +124,21 @@ mosquitto_pub -h localhost -p 1883 -u esp32-a -P 620057 -t "devices/esp32-a/hear
 
 
 
+just a fix for test 3 : 
+1. Why it failed earlier
+From the Mosquitto log (
+
+mosquitto.log
+):
+
+An older Mosquitto process was already running in the background on port 1883 with the old ACL rules loaded.
+When you tried starting Mosquitto again, it logged Error: Address already in use and terminated.
+As a result, your mosquitto_sub commands were still connecting to the old broker instance, which continued to deny subscription requests.
+2. Actions Taken
+Terminated old Mosquitto instance: Killed the background process bound to port 1883.
+Started Mosquitto with updated config: Started the broker with the updated 
+
+acl.conf
+.
+Verified Connection:
+esp32-a connected successfully: New client connected from 127.0.0.1 as ... (u'esp32-a').

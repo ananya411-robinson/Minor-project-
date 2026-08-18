@@ -34,3 +34,8 @@ gateway/ml/models/*.pkl
 # OS specific files
 .DS_Store
 Thumbs.db
+
+# Logs
+*.log
+mosquitto.log
+
