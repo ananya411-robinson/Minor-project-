@@ -30,6 +30,32 @@ zerotrust-iot-mesh/
 
 ---
 
+## Project status
+
+**Phase 1, Week 1 — Broker foundation**
+- Mosquitto running with `allow_anonymous true` and a pattern-based ACL (`pattern readwrite devices/%c/#`) for per-device topic isolation by MQTT client ID — see "Known trade-off" below for why this isn't per-device MQTT credentials.
+- SQLite schema live via `gateway/core/db_models.py`: `devices` (device_id, status, shared_key, last_seq, last_timestamp, trust_score) and `events` (id, device_id, event_type, message, timestamp, details), auto-seeded with the three simulated devices (`device-a-temp`, `device-b-motion`, `device-c-actuator`).
+
+**Phase 1, Week 2 — Gateway listener + HMAC verification**
+- `gateway/core/auth_verifier.py` (`verify_message`) is the real device authentication: HMAC-SHA256 over `data:{data}|timestamp:{ts}|seq:{seq}`, timing-safe comparison, ±10s freshness window, strictly-monotonic sequence-number replay protection. Run it standalone with `python3 -m gateway.core.auth_verifier` — no broker needed.
+- `gateway/core/mqtt_listener.py` subscribes to `devices/+/telemetry`, looks up each device's secret, verifies every message, and forwards pass/fail events onward (already wired into `trust_scorer`/`quarantine_manager` for Week 3+ scoring/quarantine logic).
+
+### Bugs found and fixed this session
+The broker/gateway integration had never actually been run end-to-end before. Found and fixed:
+1. **Broker couldn't accept any connection at all.** `mosquitto.conf` required MQTT username/password auth (`allow_anonymous false`), but no client anywhere — firmware, `mqtt_listener.py`, or the test simulator — ever sent credentials. Fixed by switching to `allow_anonymous true`; real authentication is the per-message HMAC, not MQTT transport credentials.
+2. **`quarantine_manager.py` wrote an ACL file that crashed the broker.** It generated `clientid <id>` rules, which isn't a real Mosquitto directive (confirmed against `man mosquitto.conf`: only `topic`, `user`, and `pattern` exist). Every gateway startup (`run.py` calls `apply_quarantine_rules()` on boot) would overwrite `acl.conf` with invalid syntax, and the broker would refuse to start/reload. Replaced it with a static `pattern readwrite devices/%c/#` rule — quarantine itself still works, since `auth_verifier.py` already checks `device["status"] == "quarantined"` independently at the application layer.
+3. **`requirements.txt` was stale** — still said "Week 1: no dependencies," while the code already imports `paho-mqtt`, `fastapi`, `uvicorn`, `pydantic`. Pinned actual versions.
+
+Verified end-to-end on 2026-08-28: broker starts clean; a correctly HMAC-signed message published to `devices/device-a-temp/telemetry` is received, verified, and logged by the running gateway listener; a device publishing on another device's topic is silently dropped by the ACL (confirmed by a second subscriber never receiving it).
+
+### Known trade-off
+Devices and the gateway all connect anonymously and are identified only by self-reported MQTT client ID, so `topic read devices/+/telemetry` is granted broadly (to every anonymous client) so the gateway can subscribe to every device — a device could technically also eavesdrop on another device's telemetry. Write access stays strictly per-device via the `%c` pattern rule, so message-forging isolation still holds; only read/privacy isolation is weaker than true per-identity ACLs. Tightening this would require real MQTT usernames/passwords wired into the firmware's C CONNECT packet (`firmware/common/src/mqtt_client.c`), which is out of scope for now.
+
+### Next: Week 3 — trust scoring + quarantine logic
+`trust_scorer.py` and `quarantine_manager.py` already exist in this branch but their scoring/quarantine behavior hasn't been reviewed or verified this session — treat as unverified until Week 3 work picks them up explicitly.
+
+---
+
 ## Setup & Running Guide
 
 ### 1. Prerequisites

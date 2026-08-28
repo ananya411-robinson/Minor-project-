@@ -1,41 +1,46 @@
 import os
 import subprocess
-from gateway.core import db_models
 
 ACL_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "broker", "acl.conf")
 
+# Static ACL body. Mosquitto's acl_file format only supports `topic`,
+# `user <name>`, and `pattern` directives — there is no per-clientid
+# directive, so per-device broker-level rules (e.g. dropping just one
+# quarantined device's access) aren't possible without giving every
+# device a real MQTT username/password, which is out of scope here (see
+# mosquitto.conf: devices connect anonymously). Quarantine is instead
+# enforced at the application layer in auth_verifier.verify_message(),
+# which rejects any message from a device whose status is "quarantined"
+# before it's processed — this file only provides the broker-level
+# fallback of coarse cross-device topic isolation.
+ACL_BODY = [
+    "# Anonymous clients (all devices + the gateway) are identified only",
+    "# by their self-reported MQTT client ID (%c). Each may read/write",
+    "# only its own device namespace.",
+    "pattern readwrite devices/%c/#",
+    "",
+    "# The gateway's own client id (\"gateway_admin\") isn't a device id,",
+    "# so the pattern rule above doesn't grant it access to subscribe to",
+    "# every device's telemetry. Anonymous rules are shared by every",
+    "# anonymous client (there's no per-identity distinction without real",
+    "# MQTT credentials), so this read grant is broad: any anonymous",
+    "# client can subscribe to any device's telemetry. Write access stays",
+    "# restricted to each device's own namespace via the pattern rule",
+    "# above, so this only widens *read*/eavesdrop exposure, not spoofing",
+    "# risk — an accepted trade-off for this project's scope.",
+    "topic read devices/+/telemetry",
+]
+
+
 def apply_quarantine_rules():
     """
-    Reads the device list from the database, builds a new acl.conf,
-    and signals the Mosquitto broker to reload rules.
+    Rewrites acl.conf with the static ACL_BODY and signals the Mosquitto
+    broker to reload it. Content doesn't vary per device (see ACL_BODY's
+    comment for why) — this function's job is just to keep acl.conf in
+    sync and poke the broker to pick up changes.
     """
-    devices = db_models.get_devices()
-    
-    acl_content = []
-    
-    # 1. Add admin client rule
-    acl_content.append("# Gateway Admin Client (has full access)")
-    acl_content.append("clientid gateway_admin")
-    acl_content.append("topic readwrite #")
-    acl_content.append("")
+    acl_content = list(ACL_BODY)
 
-    # 2. Add rules for each device depending on status
-    for device in devices:
-        device_id = device["device_id"]
-        status = device["status"]
-        
-        acl_content.append(f"# rules for {device_id} (Status: {status})")
-        acl_content.append(f"clientid {device_id}")
-        
-        if status == "quarantined":
-            # Quarantined devices are blocked from their normal telemetry and command channels
-            # They are only allowed to read/write from a useless quarantine topic (effectively isolated)
-            acl_content.append(f"topic read devices/quarantine/{device_id}")
-        else:
-            # Trusted devices have standard readwrite access to their topic namespaces
-            acl_content.append(f"topic readwrite devices/{device_id}/#")
-        acl_content.append("")
-        
     # Write to acl.conf
     try:
         with open(ACL_PATH, "w") as f:

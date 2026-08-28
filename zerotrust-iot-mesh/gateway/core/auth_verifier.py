@@ -64,3 +64,42 @@ def verify_message(device_id, payload):
 
     # Message is valid
     return True, None
+
+
+if __name__ == "__main__":
+    # Manual sanity check for verify_message(), run directly with no MQTT/broker
+    # needed: `python3 -m gateway.core.auth_verifier` from the repo root.
+    # Mirrors the scenarios in tests/test_auth_verifier.py but prints pass/fail
+    # instead of asserting, so you can eyeball the reason codes quickly.
+    from unittest.mock import patch
+
+    def make_payload(secret, seq, timestamp, data=23.5):
+        data_str = f"{data:.2f}"
+        sign_str = f"data:{data_str}|timestamp:{timestamp}|seq:{seq}"
+        sig = hmac.new(secret.encode("utf-8"), sign_str.encode("utf-8"), hashlib.sha256).hexdigest()
+        return {"data": data, "timestamp": timestamp, "seq": seq, "hmac": sig}
+
+    device_id = "device-a-temp"
+    secret = "test_secret_key"
+    device_mock = {
+        "device_id": device_id,
+        "status": "trusted",
+        "shared_key": secret,
+        "last_seq": 10,
+        "last_timestamp": int(time.time()) - 30,
+    }
+
+    cases = [
+        ("valid proof", make_payload(secret, seq=11, timestamp=int(time.time())), "ok"),
+        ("wrong secret", make_payload("wrong_secret", seq=11, timestamp=int(time.time())), "INVALID_HMAC"),
+        ("old timestamp", make_payload(secret, seq=11, timestamp=int(time.time()) - 20), "STALE_TIMESTAMP"),
+        ("reused seq", make_payload(secret, seq=10, timestamp=int(time.time())), "REPLAY_SEQUENCE"),
+    ]
+
+    print("Running auth_verifier.verify_message() manual test cases:\n")
+    with patch("gateway.core.db_models.get_device", return_value=device_mock):
+        for label, payload, expected in cases:
+            is_valid, reason = verify_message(device_id, payload)
+            got = "ok" if is_valid else reason
+            status = "PASS" if got == expected else "FAIL"
+            print(f"[{status}] {label:<15} expected={expected:<16} got={got}")
