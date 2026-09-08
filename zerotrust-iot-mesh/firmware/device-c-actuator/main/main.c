@@ -9,7 +9,7 @@
 
 int main() {
     printf("Starting Device C (Smart Actuator Simulator)...\n");
-    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_C_ID);
+    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_C_ID, DEVICE_C_MQTT_PASS);
     if (sock < 0) {
         fprintf(stderr, "Failed to connect to MQTT broker at %s:%d\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
         return 1;
@@ -40,7 +40,7 @@ int main() {
             fprintf(stderr, "Broker disconnected, reconnecting in 2 seconds...\n");
             close(sock);
             sleep(2);
-            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_C_ID);
+            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_C_ID, DEVICE_C_MQTT_PASS);
             if (sock >= 0) {
                 mqtt_subscribe_topic(sock, DEVICE_C_COMMANDS_TOPIC);
             }
@@ -68,7 +68,8 @@ int main() {
 
         // Telemetry publish check
         time_t now = time(NULL);
-        int interval = misbehave_mode ? 1 : 5; // Flood if misbehave, else 5 seconds
+        // Flood at 1s in misbehave mode, otherwise the standard shared cadence.
+        int interval = misbehave_mode ? 1 : TELEMETRY_INTERVAL_SEC;
         
         if (now - last_publish_time >= interval) {
             char data_str[32];

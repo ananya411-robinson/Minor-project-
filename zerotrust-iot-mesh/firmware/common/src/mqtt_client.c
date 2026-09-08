@@ -11,7 +11,7 @@
 #include <sys/time.h>
 #include <errno.h>
 
-int mqtt_connect_broker(const char *host, int port, const char *client_id) {
+int mqtt_connect_broker(const char *host, int port, const char *client_id, const char *password) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) {
         perror("Socket creation failed");
@@ -37,16 +37,35 @@ int mqtt_connect_broker(const char *host, int port, const char *client_id) {
         return -1;
     }
 
-    // Build MQTT CONNECT packet
+    // Build MQTT CONNECT packet.
+    //
+    // The MQTT username is always the client_id: gateway/broker/acl.conf keys
+    // its per-device rules on `user <device_id>`, and the device_id, the MQTT
+    // client id and the SQLite devices.device_id are all the same string. The
+    // broker sets allow_anonymous false, so a NULL password will be refused
+    // with CONNACK code 4 or 5.
     uint8_t packet[512];
     int idx = 0;
     int client_id_len = strlen(client_id);
+    int username_len = password ? client_id_len : 0;
+    int password_len = password ? (int)strlen(password) : 0;
+
     int rem_len = 10 + 2 + client_id_len;
+    if (password) {
+        rem_len += 2 + username_len + 2 + password_len;
+    }
 
     packet[idx++] = 0x10; // Fixed Header: CONNECT
-    
-    // Encode remaining length (under 127 bytes, so 1 byte is fine)
-    packet[idx++] = (uint8_t)rem_len;
+
+    // Encode remaining length. With credentials this can exceed 127 bytes, so
+    // use the full MQTT variable-length encoding rather than a single byte.
+    int temp_len = rem_len;
+    do {
+        uint8_t digit = temp_len % 128;
+        temp_len /= 128;
+        if (temp_len > 0) digit |= 0x80;
+        packet[idx++] = digit;
+    } while (temp_len > 0);
 
     // Protocol Name: "MQTT"
     packet[idx++] = 0x00; // MSB
@@ -57,17 +76,32 @@ int mqtt_connect_broker(const char *host, int port, const char *client_id) {
     packet[idx++] = 'T';
 
     packet[idx++] = 0x04; // Protocol Level: 4 (v3.1.1)
-    packet[idx++] = 0x02; // Connect Flags: Clean Session
+    // Connect Flags: Clean Session (0x02), plus Username (0x80) and
+    // Password (0x40) when credentials are supplied.
+    packet[idx++] = password ? 0xC2 : 0x02;
 
     // Keep Alive: 60 seconds
     packet[idx++] = 0x00; // MSB
     packet[idx++] = 0x3C; // LSB
 
-    // Payload: Client Identifier
+    // Payload: Client Identifier, then Username, then Password (this order is
+    // fixed by the MQTT 3.1.1 spec).
     packet[idx++] = (client_id_len >> 8) & 0xFF;
     packet[idx++] = client_id_len & 0xFF;
     memcpy(&packet[idx], client_id, client_id_len);
     idx += client_id_len;
+
+    if (password) {
+        packet[idx++] = (username_len >> 8) & 0xFF;
+        packet[idx++] = username_len & 0xFF;
+        memcpy(&packet[idx], client_id, username_len);
+        idx += username_len;
+
+        packet[idx++] = (password_len >> 8) & 0xFF;
+        packet[idx++] = password_len & 0xFF;
+        memcpy(&packet[idx], password, password_len);
+        idx += password_len;
+    }
 
     if (send(sock, packet, idx, 0) < 0) {
         perror("Send CONNECT failed");
@@ -86,6 +120,10 @@ int mqtt_connect_broker(const char *host, int port, const char *client_id) {
 
     if (response[3] != 0x00) {
         fprintf(stderr, "Connection refused by broker, code: %d\n", response[3]);
+        if (response[3] == 4 || response[3] == 5) {
+            fprintf(stderr, "  (bad username/password, or this client is not in "
+                            "gateway/broker/password_file)\n");
+        }
         close(sock);
         return -1;
     }

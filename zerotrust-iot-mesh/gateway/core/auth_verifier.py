@@ -58,8 +58,36 @@ def verify_message(device_id, payload):
     if abs(current_time - timestamp) > 10:
         return False, "STALE_TIMESTAMP"
 
-    # 7. Replay prevention: Sequence number must be strictly monotonic
+    # 7. Replay prevention: sequence number, with a safe restart allowance.
+    #
+    # The firmware initialises `int seq = 1` at boot and does not persist the
+    # counter, so every device restart replays sequence numbers the gateway has
+    # already seen. Treating that as an attack quarantines any device that is
+    # power-cycled, which is a normal operational event, not a compromise.
+    #
+    # The naive fix -- "if seq is lower, assume a restart and accept" -- is
+    # exactly what a replay attacker wants: capture a message with seq=5 while
+    # last_seq=200, resend it, and the gateway resets its own watermark. That
+    # removes the protection instead of fixing it.
+    #
+    # So a low sequence number is accepted ONLY when the message's timestamp is
+    # strictly newer than the last accepted message's. That is safe because the
+    # timestamp is covered by the HMAC (step 5 above already passed), so an
+    # attacker cannot forge a newer one -- a replayed packet always carries the
+    # ORIGINAL timestamp, which is by definition <= last_timestamp. The signed,
+    # strictly-monotonic timestamp is the real anti-replay watermark here; the
+    # sequence number narrows the window further while the device stays up.
+    #
+    # This is the same shape as a DTLS epoch or a LoRaWAN frame counter, but it
+    # needs no new payload field, no schema change and no firmware change.
+    # Timestamps have 1-second resolution and devices publish every
+    # TELEMETRY_INTERVAL_SEC (5s), so a legitimate message never shares a
+    # timestamp with its predecessor.
     if seq <= last_seq:
+        if timestamp > last_timestamp:
+            # Fresh session: the device restarted and its counter went back to
+            # 1. Accept, and let update_device_metrics() re-baseline last_seq.
+            return True, "SESSION_RESTART"
         return False, "REPLAY_SEQUENCE"
 
     # Message is valid

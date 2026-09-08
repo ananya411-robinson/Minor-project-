@@ -5,7 +5,10 @@
 #include <stddef.h>
 
 // Connect to MQTT Broker and send CONNECT packet. Returns socket fd or -1 on error.
-int mqtt_connect_broker(const char *host, int port, const char *client_id);
+// The MQTT username is always the client_id (that is the identity the broker
+// ACL in gateway/broker/acl.conf is keyed on). Pass password = NULL to connect
+// anonymously, which the broker now rejects.
+int mqtt_connect_broker(const char *host, int port, const char *client_id, const char *password);
 
 // Publish QoS 0 message to a topic. Returns 0 on success, -1 on error.
 int mqtt_publish_message(int sock, const char *topic, const char *payload);

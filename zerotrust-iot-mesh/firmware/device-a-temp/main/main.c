@@ -9,7 +9,7 @@
 
 int main() {
     printf("Starting Device A (Temperature Sensor Simulator)...\n");
-    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_A_ID);
+    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_A_ID, DEVICE_A_MQTT_PASS);
     if (sock < 0) {
         fprintf(stderr, "Failed to connect to MQTT broker at %s:%d\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
         return 1;
@@ -51,12 +51,12 @@ int main() {
             fprintf(stderr, "Publish failed, reconnecting in 2 seconds...\n");
             close(sock);
             sleep(2);
-            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_A_ID);
+            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_A_ID, DEVICE_A_MQTT_PASS);
             if (sock < 0) continue;
         }
 
         seq++;
-        sleep(3);
+        sleep(TELEMETRY_INTERVAL_SEC);
     }
 
     mqtt_disconnect(sock);

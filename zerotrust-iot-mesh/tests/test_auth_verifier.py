@@ -92,15 +92,21 @@ def test_verify_message_stale_timestamp():
         assert reason == "STALE_TIMESTAMP"
 
 def test_verify_message_replay_sequence():
+    # A real replay resends the ORIGINAL packet, so it carries the original
+    # timestamp -- which is exactly the watermark the gateway already recorded
+    # in last_timestamp. (This test used to mint a FRESH timestamp for a stale
+    # seq, which no replay attacker can do without the HMAC key; that case is
+    # now the legitimate device-restart path and is covered in
+    # tests/test_replay_restart.py.)
+    ts = int(time.time()) - 3
     device_mock = {
         "device_id": "device-a-temp",
         "status": "trusted",
         "shared_key": "test_secret_key",
         "last_seq": 10,
-        "last_timestamp": int(time.time()) - 30
+        "last_timestamp": ts
     }
-    
-    ts = int(time.time())
+
     seq = 10 # Equal to last_seq (replay)
     data = 23.5
     data_str = f"{data:.2f}"
