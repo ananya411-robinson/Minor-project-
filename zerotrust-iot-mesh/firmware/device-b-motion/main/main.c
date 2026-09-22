@@ -1,66 +1,42 @@
+// Device B -- motion detector.
+//
+// Signs data with "%d" (0 or 1). The payload carries a JSON int, so
+// auth_verifier.py falls through to its str(data) branch -- "0", never "0.00".
+// Sending a float here would silently fail every HMAC check.
 #include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <time.h>
-#include <string.h>
-#include "mqtt_client.h"
-#include "hmac_auth.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_random.h"
+#include "esp_log.h"
+
+#include "zt_device.h"
 #include "device_config.h"
 
-int main() {
-    printf("Starting Device B (Motion Detector Simulator)...\n");
-    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_B_ID, DEVICE_B_MQTT_PASS);
-    if (sock < 0) {
-        fprintf(stderr, "Failed to connect to MQTT broker at %s:%d\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
-        return 1;
-    }
-    printf("Connected to broker.\n");
+static const char *TAG = "dev-b";
 
-    int seq = 1;
-    srand(time(NULL));
+void app_main(void)
+{
+    zt_begin(DEVICE_B_ID, DEVICE_B_KEY, DEVICE_B_MQTT_PASS);
+
     int motion = 0;
 
     while (1) {
-        // Most of the time 0, occasionally 1
-        int roll = rand() % 100;
-        if (motion == 0 && roll < 20) {
-            motion = 1;
-        } else if (motion == 1 && roll < 60) {
-            motion = 0;
+        if (!zt_ready()) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
         }
 
-        time_t now = time(NULL);
+        // Simulated sensor: mostly idle, occasional trip that clears again.
+        uint32_t roll = esp_random() % 100;
+        if (motion == 0 && roll < 20)      motion = 1;
+        else if (motion == 1 && roll < 60) motion = 0;
 
-        // Format data string
-        char data_str[32];
-        sprintf(data_str, "%d", motion);
+        char data_str[8];
+        snprintf(data_str, sizeof(data_str), "%d", motion);
 
-        // Sign string format: data:<value>|timestamp:<timestamp>|seq:<seq>
-        char sign_str[256];
-        sprintf(sign_str, "data:%s|timestamp:%ld|seq:%d", data_str, now, seq);
+        ESP_LOGI(TAG, "motion=%d (seq %lu)", motion, (unsigned long)zt_seq());
+        zt_publish(data_str, false, -1);
 
-        // Compute HMAC
-        char hmac_hex[65];
-        hmac_sha256_hex(DEVICE_B_KEY, sign_str, hmac_hex);
-
-        // Build JSON payload
-        char payload[512];
-        sprintf(payload, "{\"data\": %s, \"timestamp\": %ld, \"seq\": %d, \"hmac\": \"%s\"}", 
-                data_str, now, seq, hmac_hex);
-
-        printf("[%s] Publishing: %s\n", DEVICE_B_ID, payload);
-        if (mqtt_publish_message(sock, DEVICE_B_TELEMETRY_TOPIC, payload) < 0) {
-            fprintf(stderr, "Publish failed, reconnecting in 2 seconds...\n");
-            close(sock);
-            sleep(2);
-            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_B_ID, DEVICE_B_MQTT_PASS);
-            if (sock < 0) continue;
-        }
-
-        seq++;
-        sleep(TELEMETRY_INTERVAL_SEC);
+        vTaskDelay(pdMS_TO_TICKS(TELEMETRY_INTERVAL_SEC * 1000));
     }
-
-    mqtt_disconnect(sock);
-    return 0;
 }

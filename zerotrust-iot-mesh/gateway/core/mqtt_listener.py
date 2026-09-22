@@ -104,6 +104,18 @@ def process_heartbeat(device_id, payload, now_timestamp, auth_result, note=None)
           % (device_id, score, status, reasons,
              "  << STATUS CHANGED" if status_changed else ""))
 
+    if score != device["trust_score"] or status_changed:
+        # quarantine_device() may have reset the persisted score to 0, so the
+        # hook reports database truth rather than the pre-enforcement value.
+        current = db_models.get_device(device_id)
+        _notify({
+            "type": "device_update",
+            "device_id": device_id,
+            "score": current["trust_score"],
+            "status": current["status"],
+            "timestamp": int(time.time()),
+        })
+
     return score, status, status_changed
 
 
@@ -132,7 +144,6 @@ def on_message(client, userdata, msg):
         # Unparseable payload can't carry a timestamp, so score it against the
         # gateway's clock and treat it as a malformed message.
         process_heartbeat(device_id, {}, int(time.time()), "MISSING_FIELDS")
-        _notify({"type": "devices_update"})
         return
 
     # 1. Verify signature, freshness and sequence.
@@ -182,8 +193,6 @@ def on_message(client, userdata, msg):
             details=json.dumps(payload),
         )
 
-    _notify({"type": "event", "data": event})
-    _notify({"type": "devices_update"})
 
 
 def start_listener(broker_host="127.0.0.1", broker_port=1883):
@@ -205,3 +214,32 @@ def start_listener(broker_host="127.0.0.1", broker_port=1883):
     except Exception as e:
         print("Failed to start MQTT listener client: %s" % e)
         return None
+
+
+if __name__ == "__main__":
+    import signal
+    import sys
+
+    print("==============================================")
+    print("   Starting Zero-Trust MQTT Listener          ")
+    print("==============================================")
+    db_models.init_db()
+    quarantine_manager.apply_quarantine_rules()
+
+    client = start_listener()
+    if not client:
+        sys.exit(1)
+
+    print("Listening on devices/+/telemetry... Press Ctrl+C to stop.\n")
+
+    def handle_sigint(sig, frame):
+        print("\nStopping MQTT listener...")
+        client.loop_stop()
+        client.disconnect()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, handle_sigint)
+    signal.signal(signal.SIGTERM, handle_sigint)
+
+    while True:
+        time.sleep(1)

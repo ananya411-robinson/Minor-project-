@@ -1,112 +1,104 @@
+// Device C -- actuator, plus the live quarantine demo trigger.
+//
+// MISBEHAVE_MODE is compile-time, as you asked. Flash it to 0 for the clean
+// run, reflash with 1 on stage. The BOOT button (GPIO0) is also wired up as a
+// runtime toggle -- it is on every ESP32 devkit and needs no external parts, so
+// it was 15 lines to add and saves a reflash mid-demo. Ignore it if unwanted:
+// leave MISBEHAVE_MODE at 0 and never press it.
+//
+// It does NOT subscribe to devices/device-c-actuator/commands. acl.conf grants
+// read there, but nothing in gateway/ ever publishes to that topic.
 #include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <time.h>
-#include <string.h>
-#include "mqtt_client.h"
-#include "hmac_auth.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/gpio.h"
+#include "esp_random.h"
+#include "esp_log.h"
+
+#include "zt_device.h"
 #include "device_config.h"
 
-int main() {
-    printf("Starting Device C (Smart Actuator Simulator)...\n");
-    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_C_ID, DEVICE_C_MQTT_PASS);
-    if (sock < 0) {
-        fprintf(stderr, "Failed to connect to MQTT broker at %s:%d\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
-        return 1;
+static const char *TAG = "dev-c";
+
+// 0 = behave at boot, 1 = misbehave from the first publish.
+#define MISBEHAVE_MODE 0
+
+// Which failure to demo:
+//   1 -> INVALID_HMAC    (signature simply doesn't verify -- the cleaner story)
+//   0 -> REPLAY_SEQUENCE (replays seq=1, exercising the anti-replay watermark)
+#define MISBEHAVE_BAD_HMAC 1
+
+#define BOOT_BUTTON_GPIO 0
+
+static bool boot_button_pressed(void)
+{
+    static int      prev = 1;
+    static uint32_t last_change = 0;
+
+    int now = gpio_get_level(BOOT_BUTTON_GPIO);
+    if (now != prev && (esp_log_timestamp() - last_change) > 50) {
+        last_change = esp_log_timestamp();
+        prev = now;
+        return now == 0;   // active low
     }
-    printf("Connected to broker.\n");
+    return false;
+}
 
-    // Subscribe to commands topic
-    if (mqtt_subscribe_topic(sock, DEVICE_C_COMMANDS_TOPIC) < 0) {
-        fprintf(stderr, "Failed to subscribe to commands topic: %s\n", DEVICE_C_COMMANDS_TOPIC);
-        close(sock);
-        return 1;
-    }
-    printf("Subscribed to command topic: %s\n", DEVICE_C_COMMANDS_TOPIC);
+void app_main(void)
+{
+    gpio_config_t btn = {
+        .pin_bit_mask = 1ULL << BOOT_BUTTON_GPIO,
+        .mode         = GPIO_MODE_INPUT,
+        .pull_up_en   = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&btn);
 
-    int seq = 1;
-    int state = 0; // 0 = OFF, 1 = ON
-    int misbehave_mode = 0; // 0 = Normal, 1 = Compromised/Malfunctioning
+    zt_begin(DEVICE_C_ID, DEVICE_C_KEY, DEVICE_C_MQTT_PASS);
 
-    time_t last_publish_time = 0;
-    char topic_buf[256];
-    char payload_buf[512];
+    bool misbehaving = MISBEHAVE_MODE;
+    int  state       = 0;
+    ESP_LOGI(TAG, "demo: misbehave=%d (press BOOT/GPIO0 to toggle live)", misbehaving);
+
+    TickType_t next_pub = 0;
 
     while (1) {
-        // Read incoming commands with a short timeout (500ms)
-        int len = mqtt_read_message(sock, topic_buf, sizeof(topic_buf), 
-                                    payload_buf, sizeof(payload_buf), 500);
-        if (len < 0) {
-            fprintf(stderr, "Broker disconnected, reconnecting in 2 seconds...\n");
-            close(sock);
-            sleep(2);
-            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_C_ID, DEVICE_C_MQTT_PASS);
-            if (sock >= 0) {
-                mqtt_subscribe_topic(sock, DEVICE_C_COMMANDS_TOPIC);
-            }
-            continue;
-        } else if (len > 0) {
-            printf("[%s] Received command on topic %s: %s\n", DEVICE_C_ID, topic_buf, payload_buf);
-            
-            if (strcmp(payload_buf, "ON") == 0) {
-                state = 1;
-                printf("[%s] Actuator turned ON\n", DEVICE_C_ID);
-                last_publish_time = 0; // Trigger immediate publish
-            } else if (strcmp(payload_buf, "OFF") == 0) {
-                state = 0;
-                printf("[%s] Actuator turned OFF\n", DEVICE_C_ID);
-                last_publish_time = 0; // Trigger immediate publish
-            } else if (strcmp(payload_buf, "MISBEHAVE_ON") == 0) {
-                misbehave_mode = 1;
-                printf("[%s] Compromise simulation activated! Entering misbehave mode.\n", DEVICE_C_ID);
-            } else if (strcmp(payload_buf, "MISBEHAVE_OFF") == 0) {
-                misbehave_mode = 0;
-                state = 0;
-                printf("[%s] Misbehave mode deactivated. Resetting to normal.\n", DEVICE_C_ID);
-            }
+        if (boot_button_pressed()) {
+            misbehaving = !misbehaving;
+            ESP_LOGE(TAG, "*** demo: MISBEHAVE MODE %s ***",
+                     misbehaving ? "ARMED" : "disarmed");
         }
 
-        // Telemetry publish check
-        time_t now = time(NULL);
-        // Flood at 1s in misbehave mode, otherwise the standard shared cadence.
-        int interval = misbehave_mode ? 1 : TELEMETRY_INTERVAL_SEC;
-        
-        if (now - last_publish_time >= interval) {
-            char data_str[32];
-            char hmac_hex[65];
+        if (!zt_ready()) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
 
-            if (misbehave_mode) {
-                // Send out of bounds data (999) and an invalid HMAC signature
-                sprintf(data_str, "%d", 999);
-                
-                // Construct invalid signature
-                strcpy(hmac_hex, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
-            } else {
-                sprintf(data_str, "%d", state);
+        // Misbehaving also floods at 1s, under trust_scorer's MIN_INTERVAL, so
+        // the rate rule fires alongside the auth failure.
+        TickType_t interval = pdMS_TO_TICKS(
+            misbehaving ? 1000 : TELEMETRY_INTERVAL_SEC * 1000);
 
-                // Sign string format: data:<value>|timestamp:<timestamp>|seq:<seq>
-                char sign_str[256];
-                sprintf(sign_str, "data:%s|timestamp:%ld|seq:%d", data_str, now, seq);
+        if (xTaskGetTickCount() < next_pub) {
+            vTaskDelay(pdMS_TO_TICKS(50));   // keep the button responsive
+            continue;
+        }
+        next_pub = xTaskGetTickCount() + interval;
 
-                // Compute HMAC
-                hmac_sha256_hex(DEVICE_C_KEY, sign_str, hmac_hex);
-            }
+        // Simulated actuator: flips occasionally on its own.
+        if ((esp_random() % 100) < 15) state = !state;
 
-            // Build JSON payload
-            char payload[512];
-            sprintf(payload, "{\"data\": %s, \"timestamp\": %ld, \"seq\": %d, \"hmac\": \"%s\"}", 
-                    data_str, now, seq, hmac_hex);
+        char data_str[8];
+        snprintf(data_str, sizeof(data_str), "%d", state);
 
-            printf("[%s] Publishing telemetry: %s\n", DEVICE_C_ID, payload);
-            if (mqtt_publish_message(sock, DEVICE_C_TELEMETRY_TOPIC, payload) < 0) {
-                printf("Publish failed.\n");
-            }
-
-            seq++;
-            last_publish_time = now;
+        if (!misbehaving) {
+            ESP_LOGI(TAG, "state=%d (seq %lu)", state, (unsigned long)zt_seq());
+            zt_publish(data_str, false, -1);
+        } else if (MISBEHAVE_BAD_HMAC) {
+            ESP_LOGE(TAG, "demo: publishing a deliberately INVALID HMAC");
+            zt_publish(data_str, true, -1);
+        } else {
+            ESP_LOGE(TAG, "demo: replaying seq=1 (corrupted counter)");
+            zt_publish(data_str, false, 1);
         }
     }
-
-    mqtt_disconnect(sock);
-    return 0;
 }

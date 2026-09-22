@@ -1,185 +1,88 @@
-import React from 'react';
-import { Network, Server } from 'lucide-react';
+import { Network } from 'lucide-react';
+import { STATES, deviceState, isLive, shortName } from '../lib/devices';
 
-export default function TopologyGraph({ devices }) {
-  const width = 500;
-  const height = 220;
+// Narrow viewBox on purpose: the panel is ~440px wide, so a 460 viewBox renders
+// text near its true size instead of shrinking labels to unreadable.
+const W = 460;
+const ROUTER = { x: 232 };
+const GATEWAY = { x: 398 };
+const DEVICE_X = 60;
 
-  // Center node (Broker/Gateway)
-  const center = { x: 250, y: 110, label: 'Gateway Broker' };
+// Devices -> WiFi router -> Gateway (MQTT broker). The router is drawn as
+// neutral infrastructure: the gateway cannot observe it, so it is never shown
+// as up or down, only as the hop the traffic takes.
+export default function TopologyGraph({ devices, now }) {
+  const n = Math.max(devices.length, 1);
+  const H = Math.max(230, 60 + n * 64);
+  const midY = H / 2;
 
-  // Device nodes positioning
-  const nodePositions = {
-    'device-a-temp': { x: 90, y: 50, label: 'Device A' },
-    'device-b-motion': { x: 90, y: 170, label: 'Device B' },
-    'device-c-actuator': { x: 410, y: 110, label: 'Device C' }
-  };
-
-  const getDeviceStatus = (id) => {
-    const dev = devices.find(d => d.device_id === id);
-    return dev ? dev.status : 'offline';
-  };
-
-  const getDeviceColor = (id) => {
-    const status = getDeviceStatus(id);
-    if (status === 'quarantined') return 'var(--danger)';
-    if (status === 'trusted') {
-      const dev = devices.find(d => d.device_id === id);
-      return dev && dev.trust_score < 100 ? 'var(--warning)' : 'var(--success)';
-    }
-    return 'var(--text-dark)';
-  };
+  const nodes = devices.map((d, i) => {
+    const state = deviceState(d, now);
+    return { d, state, tone: STATES[state].tone, y: (H / n) * (i + 0.5) };
+  });
+  const anyLive = nodes.some((x) => isLive(x.state));
 
   return (
-    <div 
-      className="glass-panel" 
-      style={{
-        padding: '24px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px',
-        height: '320px',
-        border: '1px solid rgba(255, 255, 255, 0.05)',
-        position: 'relative'
-      }}
-    >
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '12px' }}>
-        <Network size={18} style={{ color: 'var(--primary)' }} />
-        <h3 style={{ fontSize: '16px', fontWeight: 600 }}>IoT Mesh Star Topology</h3>
+    <section className="panel">
+      <div className="panel-head">
+        <h2><Network size={17} /> Network topology</h2>
       </div>
+      <div className="svg-wrap">
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Devices connect through a WiFi router to the gateway">
+          {/* router -> gateway */}
+          <line x1={ROUTER.x} y1={midY} x2={GATEWAY.x} y2={midY}
+            stroke={anyLive ? 'var(--ok)' : 'var(--border-strong)'} strokeWidth="2"
+            strokeDasharray={anyLive ? '0' : '5 5'} opacity={anyLive ? 0.7 : 0.6} />
 
-      {/* SVG Container */}
-      <div style={{ flexGrow: 1, position: 'relative', width: '100%', height: '100%' }}>
-        <svg style={{ width: '100%', height: '100%', overflow: 'visible' }} viewBox={`0 0 ${width} ${height}`}>
-          
-          {/* Connection Lines (Links) */}
-          {Object.entries(nodePositions).map(([id, pos]) => {
-            const color = getDeviceColor(id);
-            const status = getDeviceStatus(id);
-            const isQuarantined = status === 'quarantined';
-            
+          {/* device -> router */}
+          {nodes.map(({ d, state, tone, y }) => {
+            const live = isLive(state);
+            const color = `var(--${tone === 'mute' ? 'border-strong' : tone})`;
             return (
-              <g key={id}>
-                {/* Connection Line */}
-                <line
-                  x1={pos.x}
-                  y1={pos.y}
-                  x2={center.x}
-                  y2={center.y}
-                  stroke={color}
-                  strokeWidth={isQuarantined ? "1" : "2"}
-                  strokeDasharray={isQuarantined ? "4 4" : "0"}
-                  opacity={isQuarantined ? 0.2 : 0.6}
-                  style={{ transition: 'all 0.5s' }}
-                />
-                
-                {/* Animated Data Packets traveling along link (if trusted) */}
-                {!isQuarantined && status === 'trusted' && (
-                  <circle r="4" fill={color} opacity="0.8">
-                    <animateMotion
-                      dur="2.5s"
-                      repeatCount="indefinite"
-                      path={`M ${pos.x} ${pos.y} L ${center.x} ${center.y}`}
-                    />
-                  </circle>
+              <g key={d.id}>
+                <line x1={DEVICE_X} y1={y} x2={ROUTER.x} y2={midY} stroke={color} strokeWidth="2"
+                  strokeDasharray={live ? '0' : '5 5'} opacity={live ? 0.75 : 0.7} />
+                {state === 'quarantined' && (
+                  <text x={(DEVICE_X + ROUTER.x) / 2} y={(y + midY) / 2 - 6} textAnchor="middle"
+                    style={{ fill: 'var(--bad)', fontWeight: 700, fontSize: 11 }}>
+                    blocked
+                  </text>
                 )}
               </g>
             );
           })}
 
-          {/* Central Gateway Node */}
-          <g transform={`translate(${center.x}, ${center.y})`}>
-            {/* Pulsing glow ring */}
-            <circle
-              r="24"
-              fill="rgba(99, 102, 241, 0.1)"
-              stroke="var(--primary)"
-              strokeWidth="1.5"
-              style={{
-                animation: 'pulse 3s infinite ease-in-out',
-                transformOrigin: 'center'
-              }}
-            />
-            {/* Center core */}
-            <circle
-              r="18"
-              fill="#0d1122"
-              stroke="var(--primary)"
-              strokeWidth="2.5"
-            />
-            {/* Icon representation (Server) */}
-            <g transform="translate(-8, -8)" style={{ color: 'var(--primary)' }}>
-              <path 
-                d="M4 4h16c1.1 0 2 .9 2 2v4c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zM4 14h16c1.1 0 2 .9 2 2v4c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2v-4c0-1.1.9-2 2-2z" 
-                fill="none" 
-                stroke="var(--primary)" 
-                strokeWidth="2"
-              />
+          {/* device nodes */}
+          {nodes.map(({ d, state, tone, y }) => (
+            <g key={`n-${d.id}`} transform={`translate(${DEVICE_X} ${y})`}>
+              <circle r="17" fill="var(--bg)" stroke={`var(--${tone === 'mute' ? 'faint' : tone})`} strokeWidth="2.5" />
+              <circle r="5" fill={`var(--${tone === 'mute' ? 'faint' : tone})`} />
+              <text y="-25" textAnchor="middle">{shortName(d.id)}</text>
+              <text y="34" textAnchor="middle" className="sub">{STATES[state].label.toLowerCase()}</text>
             </g>
-            <text
-              y="38"
-              fill="var(--text-main)"
-              fontSize="11"
-              fontWeight="700"
-              textAnchor="middle"
-            >
-              {center.label}
-            </text>
+          ))}
+
+          {/* router */}
+          <g transform={`translate(${ROUTER.x} ${midY})`}>
+            <rect x="-30" y="-14" width="60" height="28" rx="8" fill="var(--bg)" stroke="var(--border-strong)" strokeWidth="2" />
+            <circle cx="-14" cy="0" r="2.6" fill="var(--faint)" />
+            <circle cx="-4" cy="0" r="2.6" fill="var(--faint)" />
+            <circle cx="6" cy="0" r="2.6" fill="var(--faint)" />
+            <path d="M-12 -14 L-18 -26 M12 -14 L18 -26" stroke="var(--border-strong)" strokeWidth="2" strokeLinecap="round" />
+            <text y="34" textAnchor="middle">WiFi router</text>
           </g>
 
-          {/* Device Nodes */}
-          {Object.entries(nodePositions).map(([id, pos]) => {
-            const color = getDeviceColor(id);
-            const status = getDeviceStatus(id);
-            const isQuarantined = status === 'quarantined';
-            
-            return (
-              <g key={id} transform={`translate(${pos.x}, ${pos.y})`}>
-                {/* Node Ring */}
-                <circle
-                  r="14"
-                  fill="#0d1122"
-                  stroke={color}
-                  strokeWidth="2.5"
-                  style={{ transition: 'all 0.5s' }}
-                />
-                
-                {/* Small indicator dot */}
-                <circle
-                  r="4"
-                  fill={color}
-                  style={{ transition: 'all 0.5s' }}
-                />
-
-                {/* Text Label */}
-                <text
-                  y="-20"
-                  fill="var(--text-main)"
-                  fontSize="11"
-                  fontWeight="600"
-                  textAnchor="middle"
-                >
-                  {pos.label}
-                </text>
-
-                {/* Status Subtext */}
-                <text
-                  y="26"
-                  fill={color}
-                  fontSize="9"
-                  fontWeight="700"
-                  textAnchor="middle"
-                  style={{ textTransform: 'uppercase', letterSpacing: '0.02em', transition: 'all 0.5s' }}
-                >
-                  {isQuarantined ? 'quarantined' : 'online'}
-                </text>
-              </g>
-            );
-          })}
-          
+          {/* gateway */}
+          <g transform={`translate(${GATEWAY.x} ${midY})`}>
+            <rect x="-24" y="-24" width="48" height="20" rx="6" fill="var(--bg)" stroke="var(--accent)" strokeWidth="2.5" />
+            <rect x="-24" y="2" width="48" height="20" rx="6" fill="var(--bg)" stroke="var(--accent)" strokeWidth="2.5" />
+            <circle cx="-13" cy="-14" r="2.5" fill="var(--accent)" />
+            <circle cx="-13" cy="12" r="2.5" fill="var(--accent)" />
+            <text y="42" textAnchor="middle">Gateway</text>
+            <text y="55" textAnchor="middle" className="sub">MQTT broker :1883</text>
+          </g>
         </svg>
       </div>
-    </div>
+    </section>
   );
 }

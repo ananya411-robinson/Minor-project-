@@ -1,64 +1,44 @@
+// Device A -- temperature sensor.
+//
+// Signs data with "%.2f": the payload carries a JSON float, so
+// auth_verifier.py takes its f"{data:.2f}" branch (tested BEFORE the bool
+// branch). 24.8 must go on the wire as 24.80 or every HMAC check fails.
 #include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <time.h>
-#include <string.h>
-#include "mqtt_client.h"
-#include "hmac_auth.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_random.h"
+#include "esp_log.h"
+
+#include "zt_device.h"
 #include "device_config.h"
 
-int main() {
-    printf("Starting Device A (Temperature Sensor Simulator)...\n");
-    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_A_ID, DEVICE_A_MQTT_PASS);
-    if (sock < 0) {
-        fprintf(stderr, "Failed to connect to MQTT broker at %s:%d\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
-        return 1;
-    }
-    printf("Connected to broker.\n");
+static const char *TAG = "dev-a";
 
-    int seq = 1;
-    srand(time(NULL));
-    float temp = 22.0f;
+void app_main(void)
+{
+    zt_begin(DEVICE_A_ID, DEVICE_A_KEY, DEVICE_A_MQTT_PASS);
+
+    float temp_c = 22.0f;
 
     while (1) {
-        // Random walk of temperature between 18C and 28C
-        float noise = ((float)rand() / (float)RAND_MAX - 0.5f) * 0.4f;
-        temp += noise;
-        if (temp < 15.0f) temp = 15.0f;
-        if (temp > 35.0f) temp = 35.0f;
-
-        time_t now = time(NULL);
-
-        // Format data string (match Python's JSON float representation)
-        char data_str[32];
-        sprintf(data_str, "%.2f", temp);
-
-        // Sign string format: data:<value>|timestamp:<timestamp>|seq:<seq>
-        char sign_str[256];
-        sprintf(sign_str, "data:%s|timestamp:%ld|seq:%d", data_str, now, seq);
-
-        // Compute HMAC
-        char hmac_hex[65];
-        hmac_sha256_hex(DEVICE_A_KEY, sign_str, hmac_hex);
-
-        // Build JSON payload
-        char payload[512];
-        sprintf(payload, "{\"data\": %s, \"timestamp\": %ld, \"seq\": %d, \"hmac\": \"%s\"}", 
-                data_str, now, seq, hmac_hex);
-
-        printf("[%s] Publishing: %s\n", DEVICE_A_ID, payload);
-        if (mqtt_publish_message(sock, DEVICE_A_TELEMETRY_TOPIC, payload) < 0) {
-            fprintf(stderr, "Publish failed, reconnecting in 2 seconds...\n");
-            close(sock);
-            sleep(2);
-            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_A_ID, DEVICE_A_MQTT_PASS);
-            if (sock < 0) continue;
+        // Poll the gate. vTaskDelay is a FreeRTOS tick yield, not a busy wait:
+        // the WiFi/SNTP/MQTT stacks all run while this task sleeps.
+        if (!zt_ready()) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
         }
 
-        seq++;
-        sleep(TELEMETRY_INTERVAL_SEC);
-    }
+        // Simulated sensor: random walk clamped to a plausible indoor range.
+        temp_c += ((float)(esp_random() % 81) - 40.0f) / 100.0f;
+        if (temp_c < 18.0f) temp_c = 18.0f;
+        if (temp_c > 28.0f) temp_c = 28.0f;
 
-    mqtt_disconnect(sock);
-    return 0;
+        char data_str[16];
+        snprintf(data_str, sizeof(data_str), "%.2f", temp_c);
+
+        ESP_LOGI(TAG, "reading %s C (seq %lu)", data_str, (unsigned long)zt_seq());
+        zt_publish(data_str, false, -1);
+
+        vTaskDelay(pdMS_TO_TICKS(TELEMETRY_INTERVAL_SEC * 1000));
+    }
 }

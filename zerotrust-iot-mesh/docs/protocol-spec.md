@@ -458,3 +458,39 @@ Week 1 testing and is not referenced by any config.
 FastAPI and uvicorn are **not installed**. `gateway/run.py` and everything under
 `gateway/api/` cannot start until that is resolved. Nothing in §1–§8 depends on
 them.
+
+### 9.10 Device time synchronisation before telemetry — **RESOLVED (design/investigation)**
+
+A standalone Arduino IDE sanity test measured the device clock behaviour before
+MQTT, HMAC, or telemetry were involved:
+
+- Cold-boot NTP synchronisation reached valid wall-clock time in approximately
+  **19–21 seconds**.
+- A soft reset reached valid wall-clock time in approximately **4–5 seconds**.
+- `millis()` was confirmed monotonic and is suitable for uptime, elapsed-time,
+  timeout, and retry logic. It is **not** a wall-clock source and must not be
+  used for telemetry timestamps.
+
+Both measured synchronisation times are well below the trust scorer's
+`MAX_INTERVAL = 45` second rate-anomaly threshold. Consequently, waiting for a
+valid clock after either a cold boot or soft reset does not conflict with the
+existing missed-heartbeat boundary. This is an intentional fit between the
+measured startup behaviour and the already-defined trust boundary, not a reason
+to relax that boundary.
+
+**Firmware rule going forward:** gate all telemetry publishing on a
+`time_valid` flag. Set it to `true` only after `configTime()` has been called and
+`getLocalTime()` succeeds. Until then, publish no telemetry: an unsynchronised
+timestamp would fail the gateway's freshness check and could also undermine the
+signed-timestamp restart protection described in §9.3. Drive the NTP timeout
+and retries with elapsed `millis()` comparisons rather than `delay()`, so the
+device remains responsive while waiting. Use an initial timeout of approximately
+**30 seconds** before beginning retry attempts; that comfortably exceeds the
+observed 19–21 second cold-boot result while still detecting a genuine NTP
+failure promptly.
+
+This issue is resolved at the **design and investigation level** by the
+standalone clock sanity test. Full integration verification remains a Week 5/6
+firmware task: wire this rule into real telemetry publishing, then confirm on
+hardware that no MQTT/HMAC telemetry is emitted before `time_valid` becomes
+true.

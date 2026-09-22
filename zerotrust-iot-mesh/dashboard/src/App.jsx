@@ -1,219 +1,109 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Shield, Radio, ShieldCheck, Activity, Terminal } from 'lucide-react';
-import { fetchDevices, fetchEvents, WS_BASE_URL } from './api/client';
+import { useMemo, useState } from 'react';
+import { Shield, Plus, TriangleAlert, PlugZap } from 'lucide-react';
+import { useGateway, useNow } from './hooks/useGateway';
+import { deviceState, isLive } from './lib/devices';
 import DeviceCard from './components/DeviceCard';
-import EventLog from './components/EventLog';
-import TrustScoreChart from './components/TrustScoreChart';
-import SimulateCompromiseButton from './components/SimulateCompromiseButton';
 import TopologyGraph from './components/TopologyGraph';
+import TrustScoreChart from './components/TrustScoreChart';
+import EventLog from './components/EventLog';
+import ConnectDeviceModal from './components/ConnectDeviceModal';
+import SetupDevicePanel from './components/SetupDevicePanel';
+
+function Kpi({ label, value, hint, tone, text }) {
+  return (
+    <div className={`kpi ${tone ? `tone-${tone}` : ''}`}>
+      <label>{label}</label>
+      <strong className={text ? 'text' : ''}>{value}</strong>
+      {hint && <small>{hint}</small>}
+    </div>
+  );
+}
 
 export default function App() {
-  const [devices, setDevices] = useState([]);
-  const [events, setEvents] = useState([]);
-  const [history, setHistory] = useState([]);
-  const [isConnected, setIsConnected] = useState(false);
-  const wsRef = useRef(null);
+  const { devices, events, history, linkUp, error, loaded, refresh } = useGateway();
+  const now = useNow(1000);
+  const [wizard, setWizard] = useState(false);
 
-  const loadData = async () => {
-    try {
-      const devData = await fetchDevices();
-      setDevices(devData);
+  const summary = useMemo(() => {
+    const states = devices.map((d) => deviceState(d, now));
+    const live = devices.filter((_, i) => isLive(states[i]));
+    const quarantined = states.filter((s) => s === 'quarantined').length;
+    const unhealthy = states.filter((s) => s === 'degraded' || s === 'suspicious').length;
+    const avg = live.length ? Math.round(live.reduce((a, d) => a + d.score, 0) / live.length) : null;
 
-      const evtData = await fetchEvents(30);
-      setEvents(evtData);
+    let status = { text: 'All trusted', tone: 'ok' };
+    if (quarantined) status = { text: 'Device quarantined', tone: 'bad' };
+    else if (unhealthy) status = { text: 'Needs attention', tone: 'warn' };
+    else if (!live.length) status = { text: 'No devices online', tone: 'mute' };
+    return { live: live.length, quarantined, avg, status };
+  }, [devices, now]);
 
-      // Append current scores to history
-      setHistory(prev => {
-        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        const newPoint = { time: timeStr };
-        devData.forEach(d => {
-          newPoint[d.device_id] = d.trust_score;
-        });
-
-        const updated = [...prev, newPoint];
-        if (updated.length > 15) {
-          updated.shift();
-        }
-        return updated;
-      });
-
-    } catch (err) {
-      console.error('Error loading API data:', err);
-    }
-  };
-
-  useEffect(() => {
-    // Initial fetch
-    loadData();
-
-    // Setup WebSockets
-    const connectWS = () => {
-      console.log('Connecting to WebSocket...');
-      const ws = new WebSocket(WS_BASE_URL);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        console.log('WebSocket connection established.');
-        setIsConnected(true);
-      };
-
-      ws.onmessage = (event) => {
-        const message = JSON.parse(event.data);
-        console.log('WS Message received:', message);
-
-        if (message.type === 'devices_update') {
-          loadData();
-        } else if (message.type === 'event') {
-          // Prepend event
-          setEvents(prev => [message.data, ...prev].slice(0, 50));
-        }
-      };
-
-      ws.onclose = () => {
-        console.log('WebSocket connection closed. Retrying in 3 seconds...');
-        setIsConnected(false);
-        setTimeout(connectWS, 3000);
-      };
-
-      ws.onerror = (err) => {
-        console.error('WebSocket error:', err);
-        ws.close();
-      };
-    };
-
-    connectWS();
-
-    return () => {
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
-    };
-  }, []);
-
-  const totalDevices = devices.length;
-  const quarantinedDevices = devices.filter(d => d.status === 'quarantined').length;
-  const averageTrust = totalDevices > 0 
-    ? Math.round(devices.reduce((acc, d) => acc + d.trust_score, 0) / totalDevices)
-    : 100;
+  const open = () => setWizard(true);
 
   return (
-    <div style={{ maxWidth: '1400px', margin: '0 auto', padding: '30px 20px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      
-      {/* Top Navbar */}
-      <header 
-        className="glass-panel" 
-        style={{
-          padding: '16px 24px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          border: '1px solid rgba(255, 255, 255, 0.05)'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div 
-            style={{
-              background: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)',
-              padding: '10px',
-              borderRadius: '12px',
-              boxShadow: '0 4px 12px var(--primary-glow)'
-            }}
-          >
-            <Shield size={24} style={{ color: '#fff' }} />
-          </div>
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark"><Shield size={22} /></div>
           <div>
-            <h1 style={{ fontSize: '20px', fontWeight: 800, background: 'linear-gradient(90deg, #fff 0%, #a5b4fc 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-              Zero-Trust IoT Mesh
-            </h1>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Phase 1: Dynamic Quarantine Console
-            </span>
+            <h1>Zero-Trust IoT Mesh</h1>
+            <p>Continuous device authentication and quarantine</p>
           </div>
         </div>
-
-        {/* WS Connection Status */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(255,255,255,0.02)', padding: '8px 16px', borderRadius: '20px', border: '1px solid rgba(255,255,255,0.04)' }}>
-          <Radio size={14} className="pulse-dot" style={{ backgroundColor: isConnected ? 'var(--success)' : 'var(--danger)', animationDuration: '1.5s' }} />
-          <span style={{ fontSize: '12px', fontWeight: 600, color: isConnected ? 'var(--text-main)' : 'var(--danger)' }}>
-            {isConnected ? "GATEWAY LINK ACTIVE" : "DISCONNECTED - RETRYING"}
+        <div className="topbar-actions">
+          <span className={`pill tone-${linkUp ? 'ok' : 'bad'}`}>
+            <span className={`dot ${linkUp ? 'live' : ''}`} />
+            {linkUp ? 'Gateway live' : 'Reconnecting…'}
           </span>
+          <button className="btn btn-primary" onClick={open}><Plus size={17} /> Connect device</button>
         </div>
       </header>
 
-      {/* Network Health Stats Cards */}
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '20px' }}>
-        <div className="glass-panel" style={{ padding: '20px', display: 'flex', alignItems: 'center', gap: '16px', border: '1px solid rgba(16, 185, 129, 0.15)' }}>
-          <div style={{ background: 'rgba(16, 185, 129, 0.1)', padding: '12px', borderRadius: '10px', color: 'var(--success)' }}>
-            <ShieldCheck size={24} />
-          </div>
-          <div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Network State</span>
-            <h4 style={{ fontSize: '18px', fontWeight: 700, color: quarantinedDevices > 0 ? 'var(--warning)' : 'var(--success)' }}>
-              {quarantinedDevices > 0 ? "DEGRADED (ATTACK DETECTED)" : "FULLY TRUSTED"}
-            </h4>
-          </div>
+      {error && (
+        <div className="banner tone-bad" role="alert">
+          <TriangleAlert size={18} />
+          <span><b>Can't reach the gateway.</b> Is <code>python -m gateway.run</code> running on port 8000? ({error})</span>
         </div>
+      )}
 
-        <div className="glass-panel" style={{ padding: '20px', display: 'flex', alignItems: 'center', gap: '16px', border: '1px solid rgba(99, 102, 241, 0.15)' }}>
-          <div style={{ background: 'rgba(99, 102, 241, 0.1)', padding: '12px', borderRadius: '10px', color: 'var(--primary)' }}>
-            <Activity size={24} />
-          </div>
-          <div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Average Trust Rating</span>
-            <h4 style={{ fontSize: '20px', fontWeight: 800, color: averageTrust >= 80 ? 'var(--success)' : (averageTrust >= 50 ? 'var(--warning)' : 'var(--danger)') }}>
-              {averageTrust}%
-            </h4>
-          </div>
-        </div>
+      <SetupDevicePanel devices={devices} onConnect={open} />
 
-        <div className="glass-panel" style={{ padding: '20px', display: 'flex', alignItems: 'center', gap: '16px', border: '1px solid rgba(239, 68, 68, 0.15)' }}>
-          <div style={{ background: 'rgba(239, 68, 68, 0.1)', padding: '12px', borderRadius: '10px', color: 'var(--danger)' }}>
-            <Shield size={24} style={{ color: 'var(--danger)' }} />
-          </div>
-          <div>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Quarantined Devices</span>
-            <h4 style={{ fontSize: '20px', fontWeight: 800, color: quarantinedDevices > 0 ? 'var(--danger)' : 'var(--text-muted)' }}>
-              {quarantinedDevices} / {totalDevices}
-            </h4>
-          </div>
-        </div>
+      <section className="kpis">
+        <Kpi label="Network status" value={summary.status.text} tone={summary.status.tone} text />
+        <Kpi label="Devices online" value={`${summary.live} / ${devices.length}`} hint="published in the last 15s" />
+        <Kpi label="Average trust" value={summary.avg ?? '—'} tone={summary.avg == null ? undefined : summary.avg >= 90 ? 'ok' : summary.avg >= 50 ? 'warn' : 'bad'} hint="online devices only" />
+        <Kpi label="Quarantined" value={summary.quarantined} tone={summary.quarantined ? 'bad' : undefined} hint="broker access revoked" />
       </section>
 
-      {/* Main Panel Grid */}
-      <main style={{ display: 'grid', gridTemplateColumns: '2.5fr 1.5fr', gap: '24px' }}>
-        
-        {/* Left Side: Devices list */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          <div>
-            <h2 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '12px' }}>Mesh Nodes</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '20px' }}>
-              {devices.map(device => (
-                <DeviceCard 
-                  key={device.device_id} 
-                  device={device} 
-                  onRefresh={loadData} 
-                />
-              ))}
-            </div>
-          </div>
-          
-          {/* Trust Line Chart */}
-          <TrustScoreChart history={history} />
+      <div className="layout">
+        <div className="stack">
+          <section>
+            <h2 className="section-title">Devices <small>{devices.length}</small></h2>
+            {loaded && devices.length === 0 ? (
+              <div className="panel empty">
+                <PlugZap size={28} />
+                <h3>No devices yet</h3>
+                <p>Power on an ESP32 and connect it to your network from here.</p>
+                <button className="btn btn-primary" onClick={open}><Plus size={17} /> Connect device</button>
+              </div>
+            ) : (
+              <div className="devices">
+                {devices.map((d) => (
+                  <DeviceCard key={d.id} device={d} now={now} onChanged={refresh} onConnect={open} />
+                ))}
+              </div>
+            )}
+          </section>
+          <TrustScoreChart history={history} devices={devices} />
         </div>
 
-        {/* Right Side: Network Topology & Simulators */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          {/* Topology visual */}
-          <TopologyGraph devices={devices} />
-          
-          {/* Sandbox controls */}
-          <SimulateCompromiseButton devices={devices} onRefresh={loadData} />
-          
-          {/* Events feed log */}
+        <div className="stack">
+          <TopologyGraph devices={devices} now={now} />
           <EventLog events={events} />
         </div>
+      </div>
 
-      </main>
+      {wizard && <ConnectDeviceModal devices={devices} now={now} onClose={() => setWizard(false)} />}
     </div>
   );
 }

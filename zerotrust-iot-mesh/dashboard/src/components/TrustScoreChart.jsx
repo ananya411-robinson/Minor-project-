@@ -1,193 +1,75 @@
-import React from 'react';
 import { TrendingUp } from 'lucide-react';
+import { shortName, TRUSTED_THRESHOLD, QUARANTINE_THRESHOLD } from '../lib/devices';
 
-export default function TrustScoreChart({ history }) {
-  // Dimensions
-  const width = 500;
-  const height = 220;
-  const paddingX = 40;
-  const paddingY = 25;
+const W = 560, H = 210, PL = 30, PR = 12, PT = 12, PB = 24;
+const COLORS = ['#7f86ff', '#34d399', '#fbbf24', '#f472b6', '#60a5fa', '#a78bfa'];
 
-  const devices = [
-    { id: 'device-a-temp', color: '#10b981', label: 'Device A' },
-    { id: 'device-b-motion', color: '#f59e0b', label: 'Device B' },
-    { id: 'device-c-actuator', color: '#8b5cf6', label: 'Device C' }
-  ];
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-  // If not enough data, show a message
-  const hasData = history && history.length > 1;
+// One polyline per device. A null score (device never connected) breaks the
+// line instead of drawing a fake flat 100.
+function path(history, id, x, y) {
+  let d = '';
+  let pen = false;
+  history.forEach((p, i) => {
+    const v = p[id];
+    if (v == null) { pen = false; return; }
+    d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)} `;
+    pen = true;
+  });
+  return d;
+}
 
-  // Calculate coordinates helper
-  const getCoordinates = (device_id) => {
-    if (!hasData) return '';
-    
-    return history.map((point, index) => {
-      const x = paddingX + (index * (width - 2 * paddingX)) / (history.length - 1);
-      const score = point[device_id] !== undefined ? point[device_id] : 100;
-      // y=0 is top, y=height is bottom, score=100 is at top (paddingY), score=0 is at bottom (height-paddingY)
-      const y = paddingY + ((100 - score) * (height - 2 * paddingY)) / 100;
-      return `${x},${y}`;
-    }).join(' ');
-  };
+export default function TrustScoreChart({ history, devices }) {
+  const x = (i) => PL + (i * (W - PL - PR)) / Math.max(history.length - 1, 1);
+  const y = (v) => PT + ((100 - v) * (H - PT - PB)) / 100;
+  const ready = history.length > 1 && devices.some((d) => history.some((p) => p[d.id] != null));
 
   return (
-    <div 
-      className="glass-panel" 
-      style={{
-        padding: '24px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px',
-        height: '320px',
-        border: '1px solid rgba(255, 255, 255, 0.05)',
-        position: 'relative'
-      }}
-    >
-      {/* Title */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <TrendingUp size={18} style={{ color: 'var(--primary)' }} />
-          <h3 style={{ fontSize: '16px', fontWeight: 600 }}>Trust Scores History</h3>
-        </div>
-        
-        {/* Legends */}
-        <div style={{ display: 'flex', gap: '12px', fontSize: '12px' }}>
-          {devices.map(dev => (
-            <div key={dev.id} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: dev.color }} />
-              <span style={{ color: 'var(--text-muted)' }}>{dev.label}</span>
-            </div>
+    <section className="panel">
+      <div className="panel-head">
+        <h2><TrendingUp size={17} /> Trust score history</h2>
+        <div className="legend">
+          {devices.map((d, i) => (
+            <span key={d.id}><i style={{ background: COLORS[i % COLORS.length] }} />{shortName(d.id)}</span>
           ))}
         </div>
       </div>
 
-      {/* SVG Canvas Area */}
-      <div style={{ flexGrow: 1, position: 'relative', width: '100%' }}>
-        {!hasData ? (
-          <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--text-dark)', fontSize: '13px' }}>
-            Awaiting telemetry data to plot history...
-          </div>
-        ) : (
-          <svg style={{ width: '100%', height: '100%', overflow: 'visible' }} viewBox={`0 0 ${width} ${height}`}>
-            
-            {/* Grid Y-lines (at 0, 50, 100) */}
-            {[0, 50, 100].map(gridScore => {
-              const y = paddingY + ((100 - gridScore) * (height - 2 * paddingY)) / 100;
+      {!ready ? (
+        <p className="quiet">Collecting data… scores are sampled every 5 seconds once a device is online.</p>
+      ) : (
+        <div className="svg-wrap">
+          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Trust score of each device over time">
+            {[0, 25, 50, 75, 100].map((v) => (
+              <g key={v}>
+                <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="var(--border)" strokeWidth="1" />
+                <text x={PL - 6} y={y(v) + 3.5} textAnchor="end" className="sub">{v}</text>
+              </g>
+            ))}
+            {/* Policy lines from gateway/core/trust_scorer.py */}
+            <line x1={PL} x2={W - PR} y1={y(TRUSTED_THRESHOLD)} y2={y(TRUSTED_THRESHOLD)} stroke="var(--warn)" strokeWidth="1" strokeDasharray="4 4" opacity=".55" />
+            <line x1={PL} x2={W - PR} y1={y(QUARANTINE_THRESHOLD)} y2={y(QUARANTINE_THRESHOLD)} stroke="var(--bad)" strokeWidth="1" strokeDasharray="4 4" opacity=".6" />
+            <text x={W - PR} y={y(TRUSTED_THRESHOLD) - 4} textAnchor="end" className="sub" style={{ fill: 'var(--warn)' }}>suspicious below {TRUSTED_THRESHOLD}</text>
+            <text x={W - PR} y={y(QUARANTINE_THRESHOLD) - 4} textAnchor="end" className="sub" style={{ fill: 'var(--bad)' }}>quarantined below {QUARANTINE_THRESHOLD}</text>
+
+            {devices.map((d, i) => {
+              const color = COLORS[i % COLORS.length];
+              const last = history.length - 1;
+              const v = history[last]?.[d.id];
               return (
-                <g key={gridScore}>
-                  <line
-                    x1={paddingX}
-                    y1={y}
-                    x2={width - paddingX}
-                    y2={y}
-                    stroke="rgba(255, 255, 255, 0.05)"
-                    strokeWidth="1"
-                    strokeDasharray={gridScore === 50 ? "4 4" : "0"}
-                  />
-                  <text
-                    x={paddingX - 10}
-                    y={y + 4}
-                    fill="var(--text-dark)"
-                    fontSize="10"
-                    textAnchor="end"
-                    fontFamily="monospace"
-                  >
-                    {gridScore}
-                  </text>
+                <g key={d.id}>
+                  <path d={path(history, d.id, x, y)} fill="none" stroke={color} strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+                  {v != null && <circle cx={x(last)} cy={y(v)} r="3.6" fill={color} />}
                 </g>
               );
             })}
 
-            {/* Threshold Line at 50 */}
-            <line
-              x1={paddingX}
-              y1={paddingY + (50 * (height - 2 * paddingY)) / 100}
-              x2={width - paddingX}
-              y2={paddingY + (50 * (height - 2 * paddingY)) / 100}
-              stroke="rgba(239, 68, 68, 0.2)"
-              strokeWidth="1.5"
-              strokeDasharray="4 4"
-            />
-            <text
-              x={width - paddingX + 5}
-              y={paddingY + (50 * (height - 2 * paddingY)) / 100 + 3}
-              fill="rgba(239, 68, 68, 0.5)"
-              fontSize="9"
-              fontWeight="600"
-            >
-              LIMIT
-            </text>
-
-            {/* Render lines for each device */}
-            {devices.map(dev => {
-              const coords = getCoordinates(dev.id);
-              return (
-                <g key={dev.id}>
-                  {/* Subtle shadow glow */}
-                  <polyline
-                    fill="none"
-                    stroke={dev.color}
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    opacity="0.1"
-                    points={coords}
-                  />
-                  {/* Main Line */}
-                  <polyline
-                    fill="none"
-                    stroke={dev.color}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={coords}
-                    style={{ transition: 'all 0.3s ease' }}
-                  />
-                  {/* Point circles */}
-                  {history.map((point, index) => {
-                    const x = paddingX + (index * (width - 2 * paddingX)) / (history.length - 1);
-                    const score = point[dev.id] !== undefined ? point[dev.id] : 100;
-                    const y = paddingY + ((100 - score) * (height - 2 * paddingY)) / 100;
-                    return (
-                      <circle
-                        key={index}
-                        cx={x}
-                        cy={y}
-                        r="3"
-                        fill={dev.color}
-                        stroke="#070913"
-                        strokeWidth="1"
-                      />
-                    );
-                  })}
-                </g>
-              );
-            })}
-
-            {/* X-axis labels (times) */}
-            {history.map((point, index) => {
-              // Show labels for first, middle, and last
-              const shouldShow = index === 0 || index === Math.floor(history.length / 2) || index === history.length - 1;
-              if (!shouldShow) return null;
-
-              const x = paddingX + (index * (width - 2 * paddingX)) / (history.length - 1);
-              return (
-                <text
-                  key={index}
-                  x={x}
-                  y={height - 5}
-                  fill="var(--text-dark)"
-                  fontSize="9"
-                  textAnchor="middle"
-                  fontFamily="monospace"
-                >
-                  {point.time}
-                </text>
-              );
-            })}
+            <text x={PL} y={H - 6} className="sub">{clock(history[0].t)}</text>
+            <text x={W - PR} y={H - 6} textAnchor="end" className="sub">{clock(history[history.length - 1].t)}</text>
           </svg>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </section>
   );
 }

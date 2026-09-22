@@ -1,43 +1,78 @@
+"""FastAPI application for the Phase 1 gateway backend."""
+
 import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from gateway.api import routes_devices, routes_events, routes_ml
+
+from gateway.api import routes_devices, routes_events, routes_provision
 from gateway.api.websocket import manager
 
-app = FastAPI(title="Zero-Trust IoT Mesh Gateway API", version="1.0.0")
-running_loop = None
+running_loop: asyncio.AbstractEventLoop | None = None
 
-@app.on_event("startup")
-async def startup_event():
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     global running_loop
     running_loop = asyncio.get_running_loop()
+    try:
+        yield
+    finally:
+        running_loop = None
 
-# Enable CORS for frontend dashboard running on another local port (e.g. 5173)
+
+app = FastAPI(
+    title="Zero-Trust IoT Mesh Gateway API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+# Browser Origin headers include a concrete port. A regex permits localhost on
+# any port without opening development CORS to arbitrary internet origins.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # In development, allow all origins
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Register routes
-app.include_router(routes_devices.router, prefix="/api/devices", tags=["devices"])
-app.include_router(routes_events.router, prefix="/api/events", tags=["events"])
-app.include_router(routes_ml.router, prefix="/api/ml", tags=["ml"])
+app.include_router(routes_devices.router, prefix="/devices", tags=["devices"])
+app.include_router(routes_events.router, prefix="/events", tags=["events"])
 
-@app.websocket("/api/ws")
-async def websocket_endpoint(websocket: WebSocket):
+app.include_router(routes_provision.router, prefix="/provision", tags=["provisioning"])
+
+# Existing dashboard path compatibility; hidden so OpenAPI advertises one
+# canonical API rather than duplicate paths. Week 4 does not restore the old
+# reset, command, or attack-simulation endpoints because they are out of scope.
+app.include_router(routes_devices.router, prefix="/api/devices", include_in_schema=False)
+app.include_router(routes_events.router, prefix="/api/events", include_in_schema=False)
+app.include_router(routes_provision.router, prefix="/api/provision", include_in_schema=False)
+
+
+@app.get("/")
+def health_check():
+    return {"status": "ok"}
+
+
+async def _websocket_session(websocket: WebSocket):
     await manager.connect(websocket)
     try:
         while True:
-            # Keep connection open and read ping/pong messages if sent
-            data = await websocket.receive_text()
-            # Respond to a simple ping command
-            if data == "ping":
-                await websocket.send_text("pong")
+            await websocket.receive_text()
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
-    except Exception as e:
-        print(f"WebSocket connection error: {e}")
-        manager.disconnect(websocket)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await _websocket_session(websocket)
+
+
+@app.websocket("/api/ws")
+async def dashboard_websocket_endpoint(websocket: WebSocket):
+    await _websocket_session(websocket)

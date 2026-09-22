@@ -1,0 +1,5 @@
+CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4000
+# WiFi-only onboarding; keep the unused radio stack out of flash and RAM.
+# CONFIG_BT_ENABLED is not set
+# Single large application partition on the configured 2 MiB demo board.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
