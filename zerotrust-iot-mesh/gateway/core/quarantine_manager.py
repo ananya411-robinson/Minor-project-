@@ -117,22 +117,18 @@ def _atomic_write(path, text):
 
 def _reload_broker():
     """
-    Signal Mosquitto to re-read its config (and therefore acl_file).
-
-    SIGHUP is the documented reload mechanism. It does not drop live client
-    sessions, but Mosquitto re-reads the ACL and re-checks it on every publish,
-    so a revoked device stops getting through immediately without needing to
-    reconnect — confirmed against Mosquitto 2.1.2 during Week 3 testing.
-
-    If a future broker version does not honour SIGHUP, restart instead:
-        killall mosquitto && mosquitto -c gateway/broker/mosquitto.conf
-    A restart also drops every live session, at the cost of a brief outage for
-    the healthy devices.
+    Signal Mosquitto to reload its configuration and ACL file.
+    Tries pkill first with fallback to killall for cross-platform support.
     """
     result = subprocess.run(
-        ["killall", "-HUP", "mosquitto"],
+        ["pkill", "-HUP", "mosquitto"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
+    if result.returncode != 0:
+        result = subprocess.run(
+            ["killall", "-HUP", "mosquitto"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
     if result.returncode != 0:
         print("  ! Could not SIGHUP mosquitto (is the broker running?): %s"
               % result.stderr.decode().strip())
@@ -183,6 +179,8 @@ def _rewrite_acl_line(acl_path, device_id, revoke):
     rather than silently doing nothing.
     """
     target = "topic write devices/%s/telemetry" % device_id
+    if not os.path.exists(acl_path):
+        return False
     with open(acl_path) as f:
         lines = f.read().split("\n")
 

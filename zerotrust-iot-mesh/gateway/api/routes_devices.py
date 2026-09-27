@@ -54,23 +54,6 @@ def _public_device(device: dict) -> dict:
     }
 
 
-def _recent_events(device_id: str, limit: int = 20) -> list[dict]:
-    conn = db_models.get_db()
-    try:
-        rows = conn.execute(
-            """
-            SELECT * FROM events
-            WHERE device_id = ?
-            ORDER BY timestamp DESC, id DESC
-            LIMIT ?
-            """,
-            (device_id, limit),
-        ).fetchall()
-        return [dict(row) for row in rows]
-    finally:
-        conn.close()
-
-
 def _get_or_404(device_id: str) -> dict:
     device = db_models.get_device(device_id)
     if not device:
@@ -89,7 +72,7 @@ def get_devices():
 @router.get("/{device_id}", response_model=DeviceDetailResponse)
 def get_device(device_id: str):
     device = _public_device(_get_or_404(device_id))
-    device["recent_events"] = _recent_events(device_id)
+    device["recent_events"] = db_models.get_events(limit=20, device_id=device_id)
     return device
 
 

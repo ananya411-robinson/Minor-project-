@@ -1,6 +1,11 @@
-"""Start the MQTT policy pipeline and HTTP/WebSocket API in one process."""
-
 import asyncio
+import os
+import sys
+
+# Ensure repository root is on sys.path so this script runs cleanly from any working directory
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 import uvicorn
 

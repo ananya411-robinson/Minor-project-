@@ -8,7 +8,10 @@ def verify_message(device_id, payload):
     Verifies the authenticity and integrity of a telemetry payload.
     Returns: (is_valid: bool, reason: str or None)
     """
-    # 1. Ensure all fields are present
+    # 1. Ensure payload is a dictionary and contains all required fields
+    if not isinstance(payload, dict):
+        return False, "MISSING_FIELDS"
+
     required_fields = ["data", "timestamp", "seq", "hmac"]
     if not all(field in payload for field in required_fields):
         return False, "MISSING_FIELDS"
@@ -17,6 +20,14 @@ def verify_message(device_id, payload):
     timestamp = payload["timestamp"]
     seq = payload["seq"]
     received_hmac = payload["hmac"]
+
+    # Reject invalid primitive types before math/crypto operations
+    if isinstance(timestamp, bool) or not isinstance(timestamp, int):
+        return False, "MISSING_FIELDS"
+    if isinstance(seq, bool) or not isinstance(seq, int):
+        return False, "MISSING_FIELDS"
+    if not isinstance(received_hmac, str):
+        return False, "INVALID_HMAC"
 
     # 2. Fetch device record
     device = db_models.get_device(device_id)
@@ -109,19 +120,21 @@ if __name__ == "__main__":
 
     device_id = "device-a-temp"
     secret = "test_secret_key"
+    now = int(time.time())
     device_mock = {
         "device_id": device_id,
         "status": "trusted",
         "shared_key": secret,
         "last_seq": 10,
-        "last_timestamp": int(time.time()) - 30,
+        "last_timestamp": now - 5,
     }
 
     cases = [
-        ("valid proof", make_payload(secret, seq=11, timestamp=int(time.time())), "ok"),
-        ("wrong secret", make_payload("wrong_secret", seq=11, timestamp=int(time.time())), "INVALID_HMAC"),
-        ("old timestamp", make_payload(secret, seq=11, timestamp=int(time.time()) - 20), "STALE_TIMESTAMP"),
-        ("reused seq", make_payload(secret, seq=10, timestamp=int(time.time())), "REPLAY_SEQUENCE"),
+        ("valid proof", make_payload(secret, seq=11, timestamp=now), "ok"),
+        ("wrong secret", make_payload("wrong_secret", seq=11, timestamp=now), "INVALID_HMAC"),
+        ("old timestamp", make_payload(secret, seq=11, timestamp=now - 20), "STALE_TIMESTAMP"),
+        ("reused seq", make_payload(secret, seq=10, timestamp=now - 5), "REPLAY_SEQUENCE"),
+        ("session restart", make_payload(secret, seq=1, timestamp=now), "ok"),
     ]
 
     print("Running auth_verifier.verify_message() manual test cases:\n")
@@ -130,4 +143,4 @@ if __name__ == "__main__":
             is_valid, reason = verify_message(device_id, payload)
             got = "ok" if is_valid else reason
             status = "PASS" if got == expected else "FAIL"
-            print(f"[{status}] {label:<15} expected={expected:<16} got={got}")
+            print(f"[{status}] {label:<16} expected={expected:<16} got={got}")

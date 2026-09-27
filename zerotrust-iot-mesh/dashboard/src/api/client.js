@@ -1,4 +1,7 @@
-const HOST = '127.0.0.1:8000';
+const HOST =
+  typeof window !== 'undefined' && window.location.hostname
+    ? `${window.location.hostname}:8000`
+    : '127.0.0.1:8000';
 
 export const API_BASE_URL = `http://${HOST}/api`;
 export const WS_BASE_URL = `ws://${HOST}/api/ws`;

@@ -121,7 +121,11 @@ def process_heartbeat(device_id, payload, now_timestamp, auth_result, note=None)
 
 def on_message(client, userdata, msg):
     topic = msg.topic
-    payload_raw = msg.payload.decode("utf-8")
+    try:
+        payload_raw = msg.payload.decode("utf-8")
+    except UnicodeDecodeError:
+        print(f"MQTT message dropped: non-UTF-8 payload on {topic}")
+        return
 
     # "devices/device-a-temp/telemetry" -> "device-a-temp"
     parts = topic.split("/")
@@ -134,15 +138,15 @@ def on_message(client, userdata, msg):
     except json.JSONDecodeError:
         payload = None
 
-    if payload is None:
+    if not isinstance(payload, dict):
         db_models.log_event(
             device_id=device_id,
             event_type="auth_failure",
-            message="Malformed JSON telemetry payload received",
+            message="Malformed or non-object JSON telemetry payload received",
             details=payload_raw,
         )
         # Unparseable payload can't carry a timestamp, so score it against the
-        # gateway's clock and treat it as a malformed message.
+        # gateway clock and apply the missing fields penalty.
         process_heartbeat(device_id, {}, int(time.time()), "MISSING_FIELDS")
         return
 

@@ -129,3 +129,27 @@ def test_verify_message_replay_sequence():
         is_valid, reason = auth_verifier.verify_message("device-a-temp", payload)
         assert is_valid is False
         assert reason == "REPLAY_SEQUENCE"
+
+
+def test_verify_message_non_dict_payload():
+    assert auth_verifier.verify_message("device-a-temp", "not a dict") == (False, "MISSING_FIELDS")
+    assert auth_verifier.verify_message("device-a-temp", [1, 2, 3]) == (False, "MISSING_FIELDS")
+    assert auth_verifier.verify_message("device-a-temp", None) == (False, "MISSING_FIELDS")
+
+
+def test_verify_message_invalid_field_types():
+    bad_payload = {
+        "data": 23.5,
+        "timestamp": "not_an_int",
+        "seq": 11,
+        "hmac": "dummy",
+    }
+    assert auth_verifier.verify_message("device-a-temp", bad_payload) == (False, "MISSING_FIELDS")
+
+    bad_seq_payload = {
+        "data": 23.5,
+        "timestamp": int(time.time()),
+        "seq": True,  # bool should not masquerade as integer sequence
+        "hmac": "dummy",
+    }
+    assert auth_verifier.verify_message("device-a-temp", bad_seq_payload) == (False, "MISSING_FIELDS")

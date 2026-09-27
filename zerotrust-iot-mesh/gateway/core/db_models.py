@@ -14,11 +14,14 @@ CURRENT_DB_PATH = DEFAULT_DB_PATH
 
 def get_db(db_path=None):
     """
-    Get a database connection with Row factory enabled for dictionary-like access.
+    Open an SQLite connection configured for concurrent access.
+    Enables WAL mode and a busy timeout to prevent locking conflicts.
     """
     path = db_path or CURRENT_DB_PATH
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=5.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     return conn
 
 
@@ -204,13 +207,31 @@ def log_event(device_id, event_type, message="", details=None, db_path=None):
     }
 
 
-def get_events(limit=50, db_path=None):
+def get_events(limit=50, device_id=None, db_path=None):
     """
-    Fetch the most recent security and telemetry events.
+    Fetch the most recent security and telemetry events, optionally filtered by device.
     """
     conn = get_db(db_path)
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM events ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
+    if device_id:
+        cursor.execute(
+            """
+            SELECT * FROM events
+            WHERE device_id = ?
+            ORDER BY timestamp DESC, id DESC
+            LIMIT ?
+            """,
+            (device_id, limit),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT * FROM events
+            ORDER BY timestamp DESC, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]

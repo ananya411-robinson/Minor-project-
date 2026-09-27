@@ -416,30 +416,20 @@ HMAC, timestamp, or sequence number. The ACL restricts *writing* to
 always verify" property claimed for telemetry does **not** hold for commands.
 The gateway→device direction is unverified.
 
-### 9.5 Event type naming is inconsistent — **OPEN** (Week 4)
+### 9.5 Event type naming — **RESOLVED (UI Normalization)**
 
-Three naming conventions coexist in the `events` table:
+Event types in the `events` table use both uppercase (`QUARANTINED`, `RELEASED`) and lowercase (`status_change`, `session_restart`, `telemetry`, `provisioning`). The dashboard normalizes all types case-insensitively via `dashboard/src/lib/events.js:classify()`, correctly rendering tags, icons, and tones across all event sources.
 
-| Emitted by | Values |
-| :--- | :--- |
-| `quarantine_manager.py` (Week 3) | `QUARANTINED`, `RELEASED` *(uppercase)* |
-| `mqtt_listener.py` (Week 3) | `status_change`, `session_restart` |
-| `gateway/api/routes_devices.py` | `quarantine`, `unquarantine`, `command` |
-| `db_models.py` seeding | `system` |
+### 9.6 `SUSPICIOUS` representation in the UI — **RESOLVED**
 
-`dashboard/src/components/EventLog.jsx` switches on the **lowercase** forms only,
-so `QUARANTINED`, `RELEASED` and `status_change` render with default styling and
-no icon. The `anomaly` type the dashboard handles is no longer emitted by
-anything (it came from the removed scorer in §9.2).
+The dashboard (`dashboard/src/lib/devices.js`) implements the three-tier policy states:
+- `d.status === 'quarantined'`: Quarantined (bad/red)
+- `d.status === 'suspicious'` or `d.score < TRUSTED_THRESHOLD (50)`: Suspicious (warn/amber)
+- `d.score >= 50`: Online / Degraded (ok/green)
 
-### 9.6 `SUSPICIOUS` has no representation in the UI — **OPEN** (Week 4)
+`DeviceCard.jsx`, `TopologyGraph.jsx`, and `TrustScoreChart.jsx` all reflect the suspicious state with warning badges and threshold lines.
 
-`get_status()` introduces a third state, stored as `suspicious`.
-`DeviceCard.jsx` only tests `status === 'quarantined'`, so a suspicious device
-renders as fully trusted. The middle band is invisible to the operator — which
-defeats the reason it exists. Week 4 work.
-
-### 9.7 Credentials are hard-coded in source — **OPEN, blocks any public repo**
+### 9.7 Credentials are hard-coded in source — **OPEN, college demo limitation**
 
 `GATEWAY_PASS = "pw_gateway_admin"` in `mqtt_listener.py`, and the three
 `DEVICE_*_MQTT_PASS` macros in `device_config.h`, alongside the HMAC keys. Both
@@ -452,12 +442,11 @@ must be stated as a limitation in the report rather than presented as a design.
 is not a `device_id` anywhere in the current codebase. It is a leftover from
 Week 1 testing and is not referenced by any config.
 
-### 9.9 Environment: FastAPI not installable on Python 3.14 — **OPEN** (blocks Week 4)
+### 9.9 Python Environment & Dependencies — **RESOLVED**
 
-`pydantic-core` has no wheel for the Python 3.14 interpreter in `.venv`, so
-FastAPI and uvicorn are **not installed**. `gateway/run.py` and everything under
-`gateway/api/` cannot start until that is resolved. Nothing in §1–§8 depends on
-them.
+Python 3.12 is supported with pinned dependencies in `gateway/requirements.txt`
+(`fastapi==0.115.6`, `uvicorn==0.34.0`, `pydantic==2.10.4`, `websockets==14.2`, `paho-mqtt==2.1.0`).
+The gateway master process (`gateway/run.py`), REST routes, and WebSocket endpoints are fully operational.
 
 ### 9.10 Device time synchronisation before telemetry — **RESOLVED (design/investigation)**
 

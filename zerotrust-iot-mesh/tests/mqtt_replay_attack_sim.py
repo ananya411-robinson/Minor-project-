@@ -7,7 +7,14 @@ import sqlite3
 import os
 
 # Connect to database directly to inspect results
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "gateway", "mesh_gateway.db")
+# Resolve database path whether executed from repo root or zerotrust-iot-mesh directory
+CANDIDATE_PATHS = [
+    os.path.join(os.path.dirname(__file__), "..", "gateway", "mesh_gateway.db"),
+    os.path.join(os.path.dirname(__file__), "gateway", "mesh_gateway.db"),
+    os.path.join(os.getcwd(), "gateway", "mesh_gateway.db"),
+    os.path.join(os.getcwd(), "zerotrust-iot-mesh", "gateway", "mesh_gateway.db"),
+]
+DB_PATH = next((p for p in CANDIDATE_PATHS if os.path.exists(p)), CANDIDATE_PATHS[0])
 
 def simulate_replay():
     print("==================================================")
@@ -15,12 +22,14 @@ def simulate_replay():
     print("==================================================")
     
     device_id = "device-a-temp"
+    password = "pw_device_a_temp"
     topic = f"devices/{device_id}/telemetry"
     key = "key_device_a_secret_temp_sensor"
+    auth = {"username": device_id, "password": password}
     
     # 1. Generate a valid message
     ts = int(time.time())
-    seq = 9999  # Large sequence number to ensure it passes sequence check first
+    seq = 9999  # High sequence number to pass initial check
     data = 24.5
     data_str = f"{data:.2f}"
     
@@ -44,19 +53,19 @@ def simulate_replay():
     print(f"[Step 1] Publishing valid telemetry to {topic}...")
     print(f"Payload: {payload_str}")
     try:
-        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883)
-        print("Initial message published.")
+        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883, auth=auth)
+        print("Initial message published successfully.")
     except Exception as e:
         print(f"Failed to connect to broker: {e}")
-        print("Aborting simulation. Make sure Mosquitto is running on localhost:1883.")
+        print("Aborting simulation. Ensure Mosquitto is running on localhost:1883.")
         return
         
     time.sleep(2)
     
-    # 3. Publish duplicate message (should trigger replay rejection)
-    print(f"\n[Step 2] Replaying EXACT same telemetry payload to {topic}...")
+    # 3. Publish duplicate message (same timestamp and sequence number -> REPLAY_SEQUENCE)
+    print(f"\n[Step 2] Replaying identical telemetry payload to {topic}...")
     try:
-        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883)
+        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883, auth=auth)
         print("Replayed message published.")
     except Exception as e:
         print(f"Replay publish failed: {e}")
