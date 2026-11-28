@@ -11,7 +11,8 @@
 #include <sys/time.h>
 #include <errno.h>
 
-int mqtt_connect_broker(const char *host, int port, const char *client_id) {
+int mqtt_connect_broker(const char *host, int port, const char *client_id,
+                        const char *username, const char *password) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) {
         perror("Socket creation failed");
@@ -37,37 +38,77 @@ int mqtt_connect_broker(const char *host, int port, const char *client_id) {
         return -1;
     }
 
-    // Build MQTT CONNECT packet
-    uint8_t packet[512];
-    int idx = 0;
-    int client_id_len = strlen(client_id);
-    int rem_len = 10 + 2 + client_id_len;
+    // Build MQTT CONNECT packet (MQTT 3.1.1)
+    size_t client_id_len = strlen(client_id);
+    size_t username_len = username ? strlen(username) : 0;
+    size_t password_len = password ? strlen(password) : 0;
 
+    // Variable header (10 bytes) + length-prefixed payload fields
+    size_t rem_len = 10 + 2 + client_id_len;
+    uint8_t connect_flags = 0x02; // Clean Session
+    if (username) {
+        connect_flags |= 0x80;    // User Name flag
+        rem_len += 2 + username_len;
+        if (password) {
+            connect_flags |= 0x40; // Password flag (only valid with a user name)
+            rem_len += 2 + password_len;
+        }
+    }
+
+    uint8_t packet[512];
+    // 1 byte packet type + up to 4 bytes remaining length
+    if (rem_len + 5 > sizeof(packet) || client_id_len > 0xFFFF ||
+        username_len > 0xFFFF || password_len > 0xFFFF) {
+        fprintf(stderr, "CONNECT packet too large\n");
+        close(sock);
+        return -1;
+    }
+
+    int idx = 0;
     packet[idx++] = 0x10; // Fixed Header: CONNECT
-    
-    // Encode remaining length (under 127 bytes, so 1 byte is fine)
-    packet[idx++] = (uint8_t)rem_len;
+
+    // Remaining length, variable-length encoded (needed once credentials push it past 127)
+    size_t temp = rem_len;
+    do {
+        uint8_t digit = temp % 128;
+        temp /= 128;
+        if (temp > 0) digit |= 0x80;
+        packet[idx++] = digit;
+    } while (temp > 0);
 
     // Protocol Name: "MQTT"
-    packet[idx++] = 0x00; // MSB
-    packet[idx++] = 0x04; // LSB
+    packet[idx++] = 0x00;
+    packet[idx++] = 0x04;
     packet[idx++] = 'M';
     packet[idx++] = 'Q';
     packet[idx++] = 'T';
     packet[idx++] = 'T';
 
-    packet[idx++] = 0x04; // Protocol Level: 4 (v3.1.1)
-    packet[idx++] = 0x02; // Connect Flags: Clean Session
+    packet[idx++] = 0x04;          // Protocol Level: 4 (v3.1.1)
+    packet[idx++] = connect_flags;
 
     // Keep Alive: 60 seconds
-    packet[idx++] = 0x00; // MSB
-    packet[idx++] = 0x3C; // LSB
+    packet[idx++] = 0x00;
+    packet[idx++] = 0x3C;
 
-    // Payload: Client Identifier
+    // Payload fields, each prefixed with a 2-byte length
     packet[idx++] = (client_id_len >> 8) & 0xFF;
     packet[idx++] = client_id_len & 0xFF;
     memcpy(&packet[idx], client_id, client_id_len);
     idx += client_id_len;
+
+    if (username) {
+        packet[idx++] = (username_len >> 8) & 0xFF;
+        packet[idx++] = username_len & 0xFF;
+        memcpy(&packet[idx], username, username_len);
+        idx += username_len;
+        if (password) {
+            packet[idx++] = (password_len >> 8) & 0xFF;
+            packet[idx++] = password_len & 0xFF;
+            memcpy(&packet[idx], password, password_len);
+            idx += password_len;
+        }
+    }
 
     if (send(sock, packet, idx, 0) < 0) {
         perror("Send CONNECT failed");
