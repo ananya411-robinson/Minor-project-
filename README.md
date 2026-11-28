@@ -13,6 +13,7 @@ Detailed setup guide: [zerotrust-iot-mesh/README.md](zerotrust-iot-mesh/README.m
 | Message authentication | Every telemetry packet is signed with HMAC SHA-256 and checked by the gateway |
 | Replay protection | Messages older than 10 seconds are rejected and sequence numbers must always increase |
 | Trust scoring | Invalid signature: -20. Replayed or stale message: -30. Too many messages: -15. Out of range or malformed value: -10 |
+| Broker login | No anonymous clients. Each device has its own MQTT username and password, and the ACL only lets it publish on its own topics |
 | Quarantine | Below a score of 50 the gateway rewrites the Mosquitto ACL file and reloads the broker with SIGHUP |
 | Recovery | An operator can reset a device's score from the dashboard to restore access |
 | Dashboard | React UI with device cards, trust score charts, topology graph, event log and attack simulation buttons |
@@ -57,27 +58,35 @@ zerotrust-iot-mesh/
 
 ## Quick start
 
-```bash
-# broker
-mosquitto -c zerotrust-iot-mesh/gateway/broker/mosquitto.conf
+Run everything from the `zerotrust-iot-mesh` folder.
 
-# gateway (FastAPI on port 8000 plus the MQTT listener)
-cd zerotrust-iot-mesh/gateway
+```bash
+cd zerotrust-iot-mesh
+
+# one time: create broker users and passwords (not committed)
+bash gateway/broker/setup_broker_users.sh
+
+# broker
+mosquitto -c gateway/broker/mosquitto.conf
+
+# gateway, in a new terminal (FastAPI on port 8000 plus the MQTT listener)
+set -a; source gateway/broker/credentials.env; set +a
+cd gateway
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 python3 run.py
 
 # dashboard, in a new terminal (http://localhost:5173)
-cd zerotrust-iot-mesh/dashboard
+cd dashboard
 npm install && npm run dev
 ```
 
-Building the C device simulators is covered in the [detailed guide](zerotrust-iot-mesh/README.md).
+Building and running the C device simulators is covered in the [detailed guide](zerotrust-iot-mesh/README.md).
 
 ## Demo scenarios
 
 1. Normal operation: all devices show a trust score of 100.
-2. Replay attack: run `python3 -m pytest tests/mqtt_replay_attack_sim.py -s` or click Simulate Replay Attack. The device loses points and gets quarantined.
+2. Replay attack: run `python3 tests/mqtt_replay_attack_sim.py` or click Simulate Replay Attack. The device loses points and gets quarantined.
 3. Compromised device: click Trigger Misbehave Mode on Device C. It sends bad values and broken signatures and gets quarantined.
 4. Recovery: click Reset Trust Score to let the device reconnect.
 
