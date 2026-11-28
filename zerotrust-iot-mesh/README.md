@@ -40,14 +40,26 @@ Ensure you have the following installed on your machine:
 - **Mosquitto MQTT Broker** (e.g. `brew install mosquitto` on macOS)
 
 ### 2. MQTT Broker Configuration
-Start Mosquitto using the project configuration:
+The broker does not accept anonymous clients. The gateway and every device log in with their own username and password, and the ACL only lets each device publish on its own topics. That is what makes the broker level quarantine work.
+
+Create the users once (run from the `zerotrust-iot-mesh` folder):
 ```bash
-# Start mosquitto broker
+bash gateway/broker/setup_broker_users.sh
+```
+This writes `gateway/broker/passwd` (hashed, read by Mosquitto) and `gateway/broker/credentials.env` (plain passwords for the gateway and devices). Both are in `.gitignore`.
+
+Start Mosquitto from the same folder, because the paths in the config are relative to it:
+```bash
 mosquitto -c gateway/broker/mosquitto.conf
 ```
+In every other terminal, load the credentials before starting the gateway, a device or the replay script:
+```bash
+set -a; source gateway/broker/credentials.env; set +a
+```
+The broker only listens on 127.0.0.1. To connect real devices over the network, change the `listener` line and enable TLS first.
 
 ### 3. Gateway Python Backend
-Install dependencies and run the gateway:
+Install dependencies and run the gateway (with the credentials loaded):
 ```bash
 cd gateway
 python3 -m venv venv
@@ -81,7 +93,7 @@ This generates three binaries in `firmware/build/bin/` (or in their respective b
 - `./device-b-motion`
 - `./device-c-actuator`
 
-Run each device simulator in a separate terminal window. They will automatically connect to the broker, sign telemetry payloads, and publish them.
+Run each device simulator in a separate terminal window after loading the credentials. Each one logs in to the broker with its own password (`ZT_DEVICE_A_PASSWORD` and so on), signs its telemetry and publishes it.
 
 ---
 
@@ -89,7 +101,7 @@ Run each device simulator in a separate terminal window. They will automatically
 1. **Normal Flow**: Run the devices. You will see their cards on the dashboard glowing green with a trust score of 100. Telemetry data will update dynamically.
 2. **Replay Attack**: Run the replay simulator:
    ```bash
-   python3 -m pytest tests/mqtt_replay_attack_sim.py -s
+   python3 tests/mqtt_replay_attack_sim.py
    ```
    Or click **"Simulate Replay Attack"** on the dashboard. The gateway will detect the duplicate sequence/stale timestamp, deduct points, and quarantine the device.
 3. **Malfunctioning Device**: Press **"Trigger Misbehave Mode"** on Device C. The device will start sending out-of-range sensor values and corrupt signatures. The gateway will rapidly lower its score, trigger quarantine, block its connection, and show the quarantine status on the UI.
