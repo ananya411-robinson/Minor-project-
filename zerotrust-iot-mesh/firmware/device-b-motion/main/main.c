@@ -8,8 +8,15 @@
 #include "device_config.h"
 
 int main() {
+    // MQTT password comes from the environment (see gateway/broker/setup_broker_users.sh)
+    const char *mqtt_password = getenv("ZT_DEVICE_B_PASSWORD");
+    if (mqtt_password == NULL) {
+        fprintf(stderr, "ZT_DEVICE_B_PASSWORD is not set. Load gateway/broker/credentials.env first.\n");
+        return 1;
+    }
+
     printf("Starting Device B (Motion Detector Simulator)...\n");
-    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_B_ID);
+    int sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_B_ID, DEVICE_B_ID, mqtt_password);
     if (sock < 0) {
         fprintf(stderr, "Failed to connect to MQTT broker at %s:%d\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
         return 1;
@@ -53,7 +60,7 @@ int main() {
             fprintf(stderr, "Publish failed, reconnecting in 2 seconds...\n");
             close(sock);
             sleep(2);
-            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_B_ID);
+            sock = mqtt_connect_broker(MQTT_BROKER_HOST, MQTT_BROKER_PORT, DEVICE_B_ID, DEVICE_B_ID, mqtt_password);
             if (sock < 0) continue;
         }
 

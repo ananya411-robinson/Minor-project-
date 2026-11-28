@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from gateway.core import db_models, quarantine_manager
 from gateway.api.websocket import manager
 import paho.mqtt.publish as publish
+from gateway.core.mqtt_auth import gateway_auth
 import asyncio
 import json
 import time
@@ -113,7 +114,8 @@ async def send_command(device_id: str, payload: DeviceCommand):
             payload=command, 
             hostname="127.0.0.1", 
             port=1883,
-            client_id="gateway_admin"
+            client_id="gateway_api",
+            auth=gateway_auth()
         )
         
         db_models.log_event(
@@ -156,7 +158,7 @@ async def simulate_attack(device_id: str, payload: AttackSimulation):
 
         replayed_payload = row["details"]
         try:
-            publish.single(topic, payload=replayed_payload, hostname="127.0.0.1", port=1883)
+            publish.single(topic, payload=replayed_payload, hostname="127.0.0.1", port=1883, auth=gateway_auth())
             return {"status": "success", "message": "Replay attack simulated", "payload": replayed_payload}
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to publish replayed message: {str(e)}")
@@ -170,7 +172,7 @@ async def simulate_attack(device_id: str, payload: AttackSimulation):
             "hmac": "fa4b6f8490a6e0c65de45e321e14930129037fe1bc38a9da01bd346fa01c3852" # incorrect hash for 99.9
         })
         try:
-            publish.single(topic, payload=corrupt_payload, hostname="127.0.0.1", port=1883)
+            publish.single(topic, payload=corrupt_payload, hostname="127.0.0.1", port=1883, auth=gateway_auth())
             return {"status": "success", "message": "Tampering/Spoofing attack simulated", "payload": corrupt_payload}
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to publish tampered message: {str(e)}")
@@ -198,7 +200,7 @@ async def simulate_attack(device_id: str, payload: AttackSimulation):
                     "hmac": calculated_hmac
                 })
                 try:
-                    publish.single(topic, payload=flood_payload, hostname="127.0.0.1", port=1883)
+                    publish.single(topic, payload=flood_payload, hostname="127.0.0.1", port=1883, auth=gateway_auth())
                 except Exception as e:
                     print(f"Flooding publish error: {e}")
                 await asyncio.sleep(0.02)

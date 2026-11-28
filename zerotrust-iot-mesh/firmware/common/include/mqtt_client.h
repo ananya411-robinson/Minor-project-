@@ -5,7 +5,9 @@
 #include <stddef.h>
 
 // Connect to MQTT Broker and send CONNECT packet. Returns socket fd or -1 on error.
-int mqtt_connect_broker(const char *host, int port, const char *client_id);
+// username and password may be NULL. The broker in this project requires both.
+int mqtt_connect_broker(const char *host, int port, const char *client_id,
+                        const char *username, const char *password);
 
 // Publish QoS 0 message to a topic. Returns 0 on success, -1 on error.
 int mqtt_publish_message(int sock, const char *topic, const char *payload);

@@ -7,6 +7,10 @@ import sqlite3
 import os
 
 # Connect to database directly to inspect results
+# The replay comes from a client holding device A's broker credentials, i.e. a
+# compromised or cloned device. Without them the broker now rejects the publish.
+MQTT_AUTH = {"username": "device-a-temp", "password": os.environ.get("ZT_DEVICE_A_PASSWORD")}
+
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "gateway", "mesh_gateway.db")
 
 def simulate_replay():
@@ -44,7 +48,7 @@ def simulate_replay():
     print(f"[Step 1] Publishing valid telemetry to {topic}...")
     print(f"Payload: {payload_str}")
     try:
-        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883)
+        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883, auth=MQTT_AUTH)
         print("Initial message published.")
     except Exception as e:
         print(f"Failed to connect to broker: {e}")
@@ -56,7 +60,7 @@ def simulate_replay():
     # 3. Publish duplicate message (should trigger replay rejection)
     print(f"\n[Step 2] Replaying EXACT same telemetry payload to {topic}...")
     try:
-        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883)
+        publish.single(topic, payload=payload_str, hostname="127.0.0.1", port=1883, auth=MQTT_AUTH)
         print("Replayed message published.")
     except Exception as e:
         print(f"Replay publish failed: {e}")

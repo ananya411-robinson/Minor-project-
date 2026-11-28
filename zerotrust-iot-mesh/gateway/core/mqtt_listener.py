@@ -1,6 +1,6 @@
 import json
 import paho.mqtt.client as mqtt
-from gateway.core import db_models, auth_verifier, trust_scorer, quarantine_manager
+from gateway.core import db_models, auth_verifier, trust_scorer, quarantine_manager, mqtt_auth
 
 # Decoupled callback to notify the WebSocket api server of new events or state changes
 on_event_callback = None
@@ -97,6 +97,7 @@ def start_listener(broker_host="127.0.0.1", broker_port=1883):
     except AttributeError:
         # Paho MQTT v1.x constructor fallback
         client = mqtt.Client(client_id="gateway_admin")
+    mqtt_auth.apply_to_client(client)
     client.on_connect = on_connect
     client.on_message = on_message
     
